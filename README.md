@@ -8,7 +8,7 @@
 
 ## Option 2: Local Build
 ```bash
-npm install
+npm install --legacy-peer-deps
 npm run build
 ```
 Upload the generated `dist/` folder contents directly to your `gh-pages` branch or static host.
