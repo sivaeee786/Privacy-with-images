@@ -1,25 +1,12 @@
 import { useState } from 'react';
-import { Download } from 'lucide-react';
 import { AndroidSourceView } from './components/AndroidSourceView';
 import { PacketSpecView } from './components/PacketSpecView';
 import { WorkbenchView } from './components/WorkbenchView';
-import { downloadWebAppSourceZip } from './lib/webProjectZip';
 
 type ActiveSection = 'workbench' | 'android' | 'spec';
 
 export default function App() {
   const [section, setSection] = useState<ActiveSection>('workbench');
-  const [isZipping, setIsZipping] = useState(false);
-
-  const handleDownloadWebZip = async () => {
-    if (isZipping) return;
-    setIsZipping(true);
-    try {
-      await downloadWebAppSourceZip();
-    } finally {
-      setIsZipping(false);
-    }
-  };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F8F9] text-slate-900">
@@ -72,18 +59,6 @@ export default function App() {
               Android Code
             </button>
           </nav>
-
-          <div className="flex items-center shrink-0">
-            <button
-              type="button"
-              onClick={() => void handleDownloadWebZip()}
-              disabled={isZipping}
-              className="inline-flex items-center gap-2 rounded-lg bg-[#0F4C5C] px-4 py-2 text-xs font-medium text-white hover:bg-[#0B3A47] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span>{isZipping ? 'Packaging ZIP...' : 'Download Web ZIP'}</span>
-            </button>
-          </div>
         </div>
       </header>
 
