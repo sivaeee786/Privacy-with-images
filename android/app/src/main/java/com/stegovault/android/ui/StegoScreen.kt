@@ -97,11 +97,7 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
     val decodeSaveLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
     ) { uri ->
-        if (uri != null) {
-            viewModel.writePendingDecryptedFile(context, uri)
-        } else {
-            viewModel.cancelPendingSave()
-        }
+        uri?.let { viewModel.writeDecodedFile(context, it) }
     }
 
     Scaffold(
@@ -178,9 +174,10 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                         onPickStegoImage = { pickStegoPngLauncher.launch(arrayOf("image/png")) },
                         onKeyChange = viewModel::updateDecodeKey,
                         onToggleKeyVisibility = viewModel::toggleDecodeKeyVisibility,
-                        onDecodeAndSave = {
-                            viewModel.extractAndPrepareSave(context) { restoredFilename ->
-                                decodeSaveLauncher.launch(restoredFilename)
+                        onDecodePreview = { viewModel.decodeForPreview(context) },
+                        onSaveDecodedFile = {
+                            uiState.decodedPreview?.file?.filename?.let { filename ->
+                                decodeSaveLauncher.launch(filename)
                             }
                         }
                     )
@@ -232,10 +229,18 @@ private fun EncodeTabContent(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "Original Size: ${formatBytes(file.sizeBytes)}",
+                    text = "Original Size: ${formatBytes(file.originalSizeBytes)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (file.isCompressed && file.originalSizeBytes > 0) {
+                    val savedPct = ((file.originalSizeBytes - file.effectiveSizeBytes) * 100) / file.originalSizeBytes
+                    Text(
+                        text = "Compressed Payload: ${formatBytes(file.effectiveSizeBytes)} (-$savedPct%)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 uiState.requiredPayloadBytes?.let { required ->
                     Text(
                         text = "Encrypted Packet Size: ${formatBytes(required)}",
@@ -344,7 +349,8 @@ private fun DecodeTabContent(
     onPickStegoImage: () -> Unit,
     onKeyChange: (String) -> Unit,
     onToggleKeyVisibility: () -> Unit,
-    onDecodeAndSave: () -> Unit
+    onDecodePreview: () -> Unit,
+    onSaveDecodedFile: () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -400,7 +406,7 @@ private fun DecodeTabContent(
     )
 
     Button(
-        onClick = onDecodeAndSave,
+        onClick = onDecodePreview,
         enabled = uiState.canDecode,
         modifier = Modifier
             .fillMaxWidth()
@@ -413,11 +419,80 @@ private fun DecodeTabContent(
                 color = MaterialTheme.colorScheme.onPrimary
             )
             Spacer(Modifier.width(10.dp))
-            Text("Extracting & Decrypting...")
+            Text("Unlocking & Extracting...")
         } else {
             Icon(Icons.Filled.LockOpen, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("Decode & Save File")
+            Text("Decode & Preview")
+        }
+    }
+
+    uiState.decodedPreview?.let { preview ->
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+        ) {
+            Column(
+                modifier = Modifier.padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Extracted File Preview",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "${preview.file.filename} · ${formatBytes(preview.file.data.size.toLong())}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                preview.previewBitmap?.let { bmp ->
+                    Image(
+                        bitmap = bmp.asImageBitmap(),
+                        contentDescription = "Extracted image preview",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(220.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                }
+
+                preview.previewText?.let { text ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Text(
+                            text = text,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
+                if (preview.previewBitmap == null && preview.previewText == null) {
+                    Text(
+                        text = "Binary file ready to save (${formatBytes(preview.file.data.size.toLong())}).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Button(
+                    onClick = onSaveDecodedFile,
+                    enabled = !uiState.isProcessing,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Icon(Icons.Filled.Save, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Download / Save File")
+                }
+            }
         }
     }
 }

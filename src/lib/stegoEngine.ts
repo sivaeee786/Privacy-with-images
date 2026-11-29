@@ -1,6 +1,6 @@
 /**
  * Bit-for-bit compatible WebCrypto + HTML5 Canvas implementation of:
- * - StegoCrypto.kt (PBKDF2WithHmacSHA256 100k iterations, AES-256-GCM 12-byte IV, 128-bit tag)
+ * - StegoCrypto.kt (zlib pre-compression if smaller, PBKDF2WithHmacSHA256 100k iterations, AES-256-GCM 12-byte IV, 128-bit tag)
  * - LsbSteganography.kt (3 bits/pixel RGB LSB sequential embedding, Alpha untouched, lossless PNG)
  */
 
@@ -9,11 +9,18 @@ export const IV_BYTES = 12;
 export const HEADER_BYTES = SALT_BYTES + IV_BYTES + 4; // 32 bytes
 export const GCM_TAG_BYTES = 16;
 export const PBKDF2_ITERATIONS = 100_000;
-const MAGIC_BYTES = new Uint8Array([0x53, 0x54, 0x45, 0x47]); // "STEG"
+const MAGIC_RAW = new Uint8Array([0x53, 0x54, 0x45, 0x47]);        // "STEG"
+const MAGIC_COMPRESSED = new Uint8Array([0x53, 0x54, 0x47, 0x5a]); // "STGZ"
+
+export interface PreparedPayload {
+  bytes: Uint8Array;
+  isCompressed: boolean;
+}
 
 export interface DecryptedPayload {
   filename: string;
   data: Uint8Array;
+  wasCompressed: boolean;
 }
 
 export interface EncodeMetrics {
@@ -24,6 +31,7 @@ export interface EncodeMetrics {
   totalPixels: number;
   saltHex: string;
   ivHex: string;
+  wasCompressed: boolean;
 }
 
 export function calculateCapacityBytes(width: number, height: number): number {
@@ -31,11 +39,57 @@ export function calculateCapacityBytes(width: number, height: number): number {
   return Math.floor((width * height * 3) / 8);
 }
 
-export function estimatePacketSizeBytes(filename: string, fileSizeBytes: number): number {
+export function estimatePacketSizeBytes(filename: string, payloadSizeBytes: number): number {
   const filenameBytes = new TextEncoder().encode(filename || 'hidden_file').length;
-  const plaintextSize = 4 + 2 + filenameBytes + 4 + fileSizeBytes;
+  const plaintextSize = 4 + 2 + filenameBytes + 4 + payloadSizeBytes;
   const ciphertextSize = plaintextSize + GCM_TAG_BYTES;
   return HEADER_BYTES + ciphertextSize;
+}
+
+/**
+ * Compresses fileBytes using standard zlib DEFLATE (RFC 1950) only when it strictly reduces size.
+ */
+export async function compressIfSmaller(fileBytes: Uint8Array): Promise<PreparedPayload> {
+  if (fileBytes.byteLength === 0 || typeof CompressionStream === 'undefined') {
+    return { bytes: fileBytes, isCompressed: false };
+  }
+
+  try {
+    const cs = new CompressionStream('deflate');
+    const writer = cs.writable.getWriter();
+    const copy = new Uint8Array(fileBytes);
+    const writePromise = writer.write(copy).then(() => writer.close());
+    const [compressedBuffer] = await Promise.all([
+      new Response(cs.readable).arrayBuffer(),
+      writePromise,
+    ]);
+    const compressed = new Uint8Array(compressedBuffer);
+    if (compressed.byteLength < fileBytes.byteLength) {
+      return { bytes: compressed, isCompressed: true };
+    }
+    return { bytes: fileBytes, isCompressed: false };
+  } catch {
+    return { bytes: fileBytes, isCompressed: false };
+  }
+}
+
+async function decompressZlib(compressedBytes: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === 'undefined') {
+    throw new Error('Browser does not support DecompressionStream for compressed payloads.');
+  }
+  try {
+    const ds = new DecompressionStream('deflate');
+    const writer = ds.writable.getWriter();
+    const copy = new Uint8Array(compressedBytes);
+    const writePromise = writer.write(copy).then(() => writer.close());
+    const [decompressedBuffer] = await Promise.all([
+      new Response(ds.readable).arrayBuffer(),
+      writePromise,
+    ]);
+    return new Uint8Array(decompressedBuffer);
+  } catch {
+    throw new Error('Could not restore the hidden file because the image data appears damaged.');
+  }
 }
 
 function toHex(bytes: Uint8Array): string {
@@ -68,31 +122,34 @@ async function deriveAesGcmKey(personalKey: string, salt: Uint8Array, usage: Key
   );
 }
 
-export async function encryptPayload(
+export async function encryptPreparedPayload(
   filename: string,
-  fileBytes: Uint8Array,
+  prepared: PreparedPayload,
   personalKey: string
-): Promise<{ packet: Uint8Array; saltHex: string; ivHex: string }> {
+): Promise<{ packet: Uint8Array; saltHex: string; ivHex: string; wasCompressed: boolean }> {
   if (!personalKey) {
-    throw new Error('Personal key must not be empty.');
+    throw new Error('Please enter a password.');
   }
 
   const encoder = new TextEncoder();
   const cleanName = filename.trim() || 'hidden_file';
   const filenameBytes = encoder.encode(cleanName);
   if (filenameBytes.length > 0xffff) {
-    throw new Error('Filename exceeds maximum supported length (65,535 UTF-8 bytes).');
+    throw new Error('This file name is too long. Please rename the file and try again.');
   }
 
-  // Pack plaintext: [4B magic "STEG"] + [2B filename length] + [UTF-8 filename] + [4B file size] + [raw file bytes]
-  const plaintextSize = 4 + 2 + filenameBytes.length + 4 + fileBytes.length;
+  const magic = prepared.isCompressed ? MAGIC_COMPRESSED : MAGIC_RAW;
+  const payloadBytes = prepared.bytes;
+
+  // Pack plaintext: [4B magic "STEG"/"STGZ"] + [2B filename length] + [UTF-8 filename] + [4B payload size] + [payload bytes]
+  const plaintextSize = 4 + 2 + filenameBytes.length + 4 + payloadBytes.length;
   const plaintext = new Uint8Array(plaintextSize);
   const pView = new DataView(plaintext.buffer);
-  plaintext.set(MAGIC_BYTES, 0);
+  plaintext.set(magic, 0);
   pView.setUint16(4, filenameBytes.length, false);
   plaintext.set(filenameBytes, 6);
-  pView.setUint32(6 + filenameBytes.length, fileBytes.length, false);
-  plaintext.set(fileBytes, 10 + filenameBytes.length);
+  pView.setUint32(6 + filenameBytes.length, payloadBytes.length, false);
+  plaintext.set(payloadBytes, 10 + filenameBytes.length);
 
   const salt = crypto.getRandomValues(new Uint8Array(SALT_BYTES));
   const iv = crypto.getRandomValues(new Uint8Array(IV_BYTES));
@@ -117,7 +174,23 @@ export async function encryptPayload(
   packetView.setUint32(SALT_BYTES + IV_BYTES, ciphertext.length, false);
   packet.set(ciphertext, HEADER_BYTES);
 
-  return { packet, saltHex: toHex(salt), ivHex: toHex(iv) };
+  return { packet, saltHex: toHex(salt), ivHex: toHex(iv), wasCompressed: prepared.isCompressed };
+}
+
+export async function encryptPayload(
+  filename: string,
+  fileBytes: Uint8Array,
+  personalKey: string
+): Promise<{ packet: Uint8Array; saltHex: string; ivHex: string; wasCompressed: boolean }> {
+  const prepared = await compressIfSmaller(fileBytes);
+  return encryptPreparedPayload(filename, prepared, personalKey);
+}
+
+function matchesMagic(bytes: Uint8Array, expected: Uint8Array): boolean {
+  for (let i = 0; i < 4; i++) {
+    if (bytes[i] !== expected[i]) return false;
+  }
+  return true;
 }
 
 export async function decryptPayload(
@@ -125,10 +198,10 @@ export async function decryptPayload(
   personalKey: string
 ): Promise<DecryptedPayload> {
   if (!personalKey) {
-    throw new Error('Please enter the personal key.');
+    throw new Error('Please enter your password.');
   }
   if (packet.length < HEADER_BYTES + GCM_TAG_BYTES + 4) {
-    throw new Error('No hidden file found in this image.');
+    throw new Error('No hidden file was found in this image.');
   }
 
   const view = new DataView(packet.buffer, packet.byteOffset, packet.byteLength);
@@ -137,7 +210,7 @@ export async function decryptPayload(
   const ciphertextLength = view.getUint32(SALT_BYTES + IV_BYTES, false);
 
   if (ciphertextLength <= GCM_TAG_BYTES || HEADER_BYTES + ciphertextLength > packet.length) {
-    throw new Error('This image does not contain a valid hidden file.');
+    throw new Error('No hidden file was found in this image.');
   }
 
   const ciphertext = packet.slice(HEADER_BYTES, HEADER_BYTES + ciphertextLength);
@@ -155,37 +228,42 @@ export async function decryptPayload(
       ciphertext
     );
   } catch {
-    throw new Error('Decryption failed: incorrect personal key or corrupted image data.');
+    throw new Error('Wrong password, or this image does not contain a hidden file.');
   }
 
   const plaintext = new Uint8Array(plaintextBuffer);
   if (plaintext.length < 10) {
-    throw new Error('Invalid hidden payload structure.');
+    throw new Error('No hidden file was found in this image.');
   }
 
-  for (let i = 0; i < 4; i++) {
-    if (plaintext[i] !== MAGIC_BYTES[i]) {
-      throw new Error('No hidden file found: invalid magic signature.');
-    }
+  let isCompressed = false;
+  if (matchesMagic(plaintext, MAGIC_COMPRESSED)) {
+    isCompressed = true;
+  } else if (!matchesMagic(plaintext, MAGIC_RAW)) {
+    throw new Error('No hidden file was found in this image.');
   }
 
   const ptView = new DataView(plaintext.buffer, plaintext.byteOffset, plaintext.byteLength);
   const filenameLength = ptView.getUint16(4, false);
   if (filenameLength === 0 || 6 + filenameLength + 4 > plaintext.length) {
-    throw new Error('Corrupted filename metadata in hidden payload.');
+    throw new Error('The hidden file inside this image appears damaged.');
   }
 
   const filename = new TextDecoder().decode(plaintext.slice(6, 6 + filenameLength));
-  const fileSize = ptView.getUint32(6 + filenameLength, false);
+  const payloadSize = ptView.getUint32(6 + filenameLength, false);
   const dataStart = 10 + filenameLength;
 
-  if (dataStart + fileSize !== plaintext.length) {
-    throw new Error('Corrupted file length in hidden payload.');
+  if (dataStart + payloadSize !== plaintext.length) {
+    throw new Error('The hidden file inside this image appears damaged.');
   }
+
+  const storedBytes = plaintext.slice(dataStart, dataStart + payloadSize);
+  const restoredData = isCompressed ? await decompressZlib(storedBytes) : storedBytes;
 
   return {
     filename,
-    data: plaintext.slice(dataStart, dataStart + fileSize),
+    data: restoredData,
+    wasCompressed: isCompressed,
   };
 }
 
@@ -198,7 +276,7 @@ function getBit(data: Uint8Array, bitIndex: number): number {
 export async function embedPacketInImage(
   imageSourceUrl: string,
   filename: string,
-  fileBytes: Uint8Array,
+  prepared: PreparedPayload,
   personalKey: string
 ): Promise<{ pngBlob: Blob; previewUrl: string; metrics: EncodeMetrics }> {
   const img = await loadHtmlImage(imageSourceUrl);
@@ -206,7 +284,11 @@ export async function embedPacketInImage(
   const height = img.naturalHeight;
   const capacityBytes = calculateCapacityBytes(width, height);
 
-  const { packet, saltHex, ivHex } = await encryptPayload(filename, fileBytes, personalKey);
+  const { packet, saltHex, ivHex, wasCompressed } = await encryptPreparedPayload(
+    filename,
+    prepared,
+    personalKey
+  );
   if (packet.length > capacityBytes) {
     throw new Error(
       `Encrypted payload (${packet.length.toLocaleString()} bytes) exceeds image capacity (${capacityBytes.toLocaleString()} bytes).`
@@ -265,6 +347,7 @@ export async function embedPacketInImage(
       totalPixels,
       saltHex,
       ivHex,
+      wasCompressed,
     },
   };
 }

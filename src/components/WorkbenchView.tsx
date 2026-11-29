@@ -1,10 +1,11 @@
-import { ChangeEvent, useMemo, useState } from 'react';
+import { ChangeEvent, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
   Download,
   Eye,
   EyeOff,
+  FileText,
   FileUp,
   Image as ImageIcon,
   Loader2,
@@ -13,12 +14,14 @@ import {
 } from 'lucide-react';
 import {
   calculateCapacityBytes,
+  compressIfSmaller,
   DecryptedPayload,
   embedPacketInImage,
   EncodeMetrics,
   estimatePacketSizeBytes,
   extractAndDecryptFromPng,
   loadHtmlImage,
+  PreparedPayload,
 } from '../lib/stegoEngine';
 import alpineCoverUrl from '../assets/images/cover_alpine_lake_1795927657840.jpg';
 import concreteCoverUrl from '../assets/images/cover_architectural_concrete_1795927657919.jpg';
@@ -33,33 +36,92 @@ interface CoverState {
 
 interface InputFileState {
   name: string;
-  sizeBytes: number;
-  bytes: Uint8Array;
+  originalSizeBytes: number;
+  prepared: PreparedPayload;
 }
 
 const SAMPLE_COVERS = [
   {
     id: 'alpine',
-    label: 'Alpine Lake Cover',
+    label: 'Alpine Lake Photo',
     url: alpineCoverUrl,
     filename: 'alpine_lake.jpg',
   },
   {
     id: 'concrete',
-    label: 'Concrete Pavilion Cover',
+    label: 'Architecture Photo',
     url: concreteCoverUrl,
     filename: 'concrete_pavilion.jpg',
   },
 ];
 
-function formatBytes(bytes: number): string {
-  return `${bytes.toLocaleString('en-US')} bytes`;
+function formatReadableSize(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes.toLocaleString('en-US')} bytes`;
+  }
+  if (bytes < 1024 * 1024) {
+    return `${(bytes / 1024).toFixed(1)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+type DecodedPreviewKind = 'image' | 'text' | 'audio' | 'video' | 'pdf' | 'binary';
+
+function detectMimeAndKind(filename: string, bytes: Uint8Array): {
+  kind: DecodedPreviewKind;
+  mimeType: string;
+  textContent?: string;
+} {
+  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp'].includes(ext)) {
+    const mime = ext === 'jpg' ? 'image/jpeg' : `image/${ext}`;
+    return { kind: 'image', mimeType: mime };
+  }
+  if (['mp3', 'wav', 'ogg', 'm4a', 'aac'].includes(ext)) {
+    return { kind: 'audio', mimeType: ext === 'mp3' ? 'audio/mpeg' : `audio/${ext}` };
+  }
+  if (['mp4', 'webm', 'mov'].includes(ext)) {
+    return { kind: 'video', mimeType: ext === 'mov' ? 'video/quicktime' : `video/${ext}` };
+  }
+  if (ext === 'pdf') {
+    return { kind: 'pdf', mimeType: 'application/pdf' };
+  }
+
+  // Try safe printable UTF-8 text preview
+  const sampleLimit = Math.min(bytes.byteLength, 16384);
+  let hasNul = false;
+  for (let i = 0; i < sampleLimit; i++) {
+    if (bytes[i] === 0) {
+      hasNul = true;
+      break;
+    }
+  }
+  if (!hasNul) {
+    try {
+      const decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes.slice(0, sampleLimit));
+      let controlCount = 0;
+      for (let i = 0; i < decoded.length; i++) {
+        const code = decoded.charCodeAt(i);
+        if (code < 32 && code !== 9 && code !== 10 && code !== 13) {
+          controlCount++;
+        }
+      }
+      if (controlCount <= decoded.length * 0.05) {
+        const textContent = bytes.byteLength > sampleLimit ? `${decoded}\n...` : decoded;
+        return { kind: 'text', mimeType: 'text/plain', textContent };
+      }
+    } catch {
+      // Not valid UTF-8 text; fall through to binary
+    }
+  }
+
+  return { kind: 'binary', mimeType: 'application/octet-stream' };
 }
 
 export function WorkbenchView() {
   const [activeTab, setActiveTab] = useState<'encode' | 'decode'>('encode');
 
-  // Encode state
+  // Hide file state
   const [inputFile, setInputFile] = useState<InputFileState | null>(null);
   const [coverImage, setCoverImage] = useState<CoverState | null>(null);
   const [encodeKey, setEncodeKey] = useState('');
@@ -73,7 +135,7 @@ export function WorkbenchView() {
     metrics: EncodeMetrics;
   } | null>(null);
 
-  // Decode state
+  // Extract file state
   const [stegoImage, setStegoImage] = useState<CoverState | null>(null);
   const [decodeKey, setDecodeKey] = useState('');
   const [showDecodeKey, setShowDecodeKey] = useState(false);
@@ -81,12 +143,20 @@ export function WorkbenchView() {
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [decodedResult, setDecodedResult] = useState<DecryptedPayload | null>(null);
 
-  // Image load fallback tracking
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   const requiredPacketBytes = useMemo(() => {
     if (!inputFile) return null;
-    return estimatePacketSizeBytes(inputFile.name, inputFile.sizeBytes);
+    return estimatePacketSizeBytes(inputFile.name, inputFile.prepared.bytes.byteLength);
+  }, [inputFile]);
+
+  const compressionSavedPct = useMemo(() => {
+    if (!inputFile || !inputFile.prepared.isCompressed || inputFile.originalSizeBytes === 0) return 0;
+    return Math.round(
+      ((inputFile.originalSizeBytes - inputFile.prepared.bytes.byteLength) /
+        inputFile.originalSizeBytes) *
+        100
+    );
   }, [inputFile]);
 
   const exceedsCapacity = useMemo(() => {
@@ -112,10 +182,12 @@ export function WorkbenchView() {
     setEncodeError(null);
     setEncodedResult(null);
     const buffer = await file.arrayBuffer();
+    const rawBytes = new Uint8Array(buffer);
+    const prepared = await compressIfSmaller(rawBytes);
     setInputFile({
       name: file.name,
-      sizeBytes: buffer.byteLength,
-      bytes: new Uint8Array(buffer),
+      originalSizeBytes: buffer.byteLength,
+      prepared,
     });
   };
 
@@ -125,15 +197,16 @@ export function WorkbenchView() {
     await processInputFile(file);
   };
 
-  const handleCreateQuickSecret = () => {
-    const content = `StegoVault verification payload\nCreated: ${new Date().toISOString()}\nCipher: AES-256-GCM (PBKDF2WithHmacSHA256, 100,000 iterations)\n`;
-    const bytes = new TextEncoder().encode(content);
+  const handleCreateQuickSecret = async () => {
+    const content = `Private note created on ${new Date().toLocaleString()}.\nOnly someone with your personal password can unlock and read this file.\n`;
+    const rawBytes = new TextEncoder().encode(content);
+    const prepared = await compressIfSmaller(rawBytes);
     setEncodeError(null);
     setEncodedResult(null);
     setInputFile({
-      name: 'vault_note.txt',
-      sizeBytes: bytes.byteLength,
-      bytes,
+      name: 'private_note.txt',
+      originalSizeBytes: rawBytes.byteLength,
+      prepared,
     });
   };
 
@@ -150,13 +223,13 @@ export function WorkbenchView() {
         capacityBytes: calculateCapacityBytes(img.naturalWidth, img.naturalHeight),
       });
     } catch (err) {
-      setEncodeError(err instanceof Error ? err.message : 'Unable to load cover image.');
+      setEncodeError(err instanceof Error ? err.message : 'Unable to open that photo.');
     }
   };
 
   const processCoverFile = async (file: File) => {
     if (!file.type.startsWith('image/')) {
-      setEncodeError('Please choose a valid image file (image/*).');
+      setEncodeError('Please choose a valid photo or image file.');
       return;
     }
     const objectUrl = URL.createObjectURL(file);
@@ -177,11 +250,11 @@ export function WorkbenchView() {
       const result = await embedPacketInImage(
         coverImage.url,
         inputFile.name,
-        inputFile.bytes,
+        inputFile.prepared,
         encodeKey
       );
       const baseName = coverImage.name.replace(/\.[^.]+$/, '');
-      const suggestedFilename = `stego_${baseName}.png`;
+      const suggestedFilename = `locked_${baseName}.png`;
       setEncodedResult({
         ...result,
         suggestedFilename,
@@ -196,7 +269,7 @@ export function WorkbenchView() {
       a.remove();
       setTimeout(() => URL.revokeObjectURL(downloadUrl), 1000);
     } catch (err) {
-      setEncodeError(err instanceof Error ? err.message : 'Encoding failed.');
+      setEncodeError(err instanceof Error ? err.message : 'Could not hide the file inside this photo.');
     } finally {
       setIsEncoding(false);
     }
@@ -216,7 +289,7 @@ export function WorkbenchView() {
         capacityBytes: calculateCapacityBytes(img.naturalWidth, img.naturalHeight),
       });
     } catch (err) {
-      setDecodeError(err instanceof Error ? err.message : 'Unable to load PNG image.');
+      setDecodeError(err instanceof Error ? err.message : 'Unable to open that image.');
     }
   };
 
@@ -240,7 +313,7 @@ export function WorkbenchView() {
         capacityBytes: calculateCapacityBytes(img.naturalWidth, img.naturalHeight),
       });
     } catch (err) {
-      setDecodeError(err instanceof Error ? err.message : 'Unable to load generated stego PNG.');
+      setDecodeError(err instanceof Error ? err.message : 'Unable to open the image.');
     }
   };
 
@@ -253,11 +326,29 @@ export function WorkbenchView() {
       const payload = await extractAndDecryptFromPng(stegoImage.url, decodeKey);
       setDecodedResult(payload);
     } catch (err) {
-      setDecodeError(err instanceof Error ? err.message : 'Failed to extract hidden file.');
+      setDecodeError(err instanceof Error ? err.message : 'Could not unlock a hidden file from this image.');
     } finally {
       setIsDecoding(false);
     }
   };
+
+  const decodedPreview = useMemo(() => {
+    if (!decodedResult) return null;
+    const detected = detectMimeAndKind(decodedResult.filename, decodedResult.data);
+    const blob = new Blob([decodedResult.data.buffer as ArrayBuffer], {
+      type: detected.mimeType,
+    });
+    const url = URL.createObjectURL(blob);
+    return { ...detected, url };
+  }, [decodedResult]);
+
+  useEffect(() => {
+    return () => {
+      if (decodedPreview?.url) {
+        URL.revokeObjectURL(decodedPreview.url);
+      }
+    };
+  }, [decodedPreview]);
 
   const handleDownloadRestoredFile = () => {
     if (!decodedResult) return;
@@ -279,16 +370,16 @@ export function WorkbenchView() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 pb-5">
         <div>
           <h2 className="text-2xl font-semibold tracking-tight text-slate-900">
-            Interactive Steganography Workbench
+            Hide or Extract Secret Files
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Runs PBKDF2-HMAC-SHA256 (100k iterations), AES-256-GCM, and 3-bit RGB LSB locally in your browser — bit-compatible with the Android app.
+            Lock any file inside an ordinary photo using your personal password. Everything runs privately on your device—nothing is ever uploaded.
           </p>
         </div>
 
         <div
           role="tablist"
-          aria-label="Steganography Mode"
+          aria-label="Choose mode"
           className="inline-flex items-center gap-1 rounded-lg bg-slate-200/75 p-1 self-start sm:self-auto"
         >
           <button
@@ -303,7 +394,7 @@ export function WorkbenchView() {
             }`}
           >
             <Lock className="h-4 w-4" />
-            <span>Encode</span>
+            <span>Hide File</span>
           </button>
           <button
             type="button"
@@ -317,7 +408,7 @@ export function WorkbenchView() {
             }`}
           >
             <LockOpen className="h-4 w-4" />
-            <span>Decode</span>
+            <span>Extract File</span>
           </button>
         </div>
       </div>
@@ -325,19 +416,21 @@ export function WorkbenchView() {
       {activeTab === 'encode' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 space-y-5">
-            {/* Step 1: Input File */}
+            {/* Step 1: Choose File */}
             <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
               <div className="flex items-center justify-between gap-4">
                 <div>
-                  <h3 className="text-base font-semibold text-slate-900">1. Secret Input File</h3>
-                  <p className="text-xs text-slate-600">Any MIME type is packed with its original filename.</p>
+                  <h3 className="text-base font-semibold text-slate-900">1. Choose a file to hide</h3>
+                  <p className="text-xs text-slate-600">
+                    Pick any document, note, photo, or archive from your device.
+                  </p>
                 </div>
                 <button
                   type="button"
-                  onClick={handleCreateQuickSecret}
+                  onClick={() => void handleCreateQuickSecret()}
                   className="text-xs font-medium text-[#0F4C5C] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Use sample note
+                  Try a sample note
                 </button>
               </div>
 
@@ -351,7 +444,7 @@ export function WorkbenchView() {
                 className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm font-medium text-slate-700 hover:border-[#0F4C5C] hover:bg-slate-100/70 transition-colors cursor-pointer"
               >
                 <FileUp className="h-4 w-4 text-slate-500" />
-                <span>{inputFile ? 'Replace input file (or drag & drop)' : 'Choose or drag & drop any file to hide'}</span>
+                <span>{inputFile ? 'Change file (or drag & drop)' : 'Choose or drag & drop any file'}</span>
                 <input type="file" onChange={handleInputFileChange} className="sr-only" />
               </label>
 
@@ -361,18 +454,22 @@ export function WorkbenchView() {
                     {inputFile.name}
                   </span>
                   <span className="font-mono tabular-nums">
-                    Raw {formatBytes(inputFile.sizeBytes)} · Packet {formatBytes(requiredPacketBytes ?? 0)}
+                    {inputFile.prepared.isCompressed
+                      ? `${formatReadableSize(inputFile.originalSizeBytes)} → shrunk to ${formatReadableSize(inputFile.prepared.bytes.byteLength)} (${compressionSavedPct}% smaller)`
+                      : `Size: ${formatReadableSize(inputFile.originalSizeBytes)}`}
                   </span>
                 </div>
               )}
             </section>
 
-            {/* Step 2: Cover Image */}
+            {/* Step 2: Choose Photo */}
             <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <h3 className="text-base font-semibold text-slate-900">2. Target Cover Image</h3>
-                  <p className="text-xs text-slate-600">Capacity calculated as (width × height × 3) / 8 bytes.</p>
+                  <h3 className="text-base font-semibold text-slate-900">2. Choose a cover photo</h3>
+                  <p className="text-xs text-slate-600">
+                    Larger, sharper photos can hold larger hidden files.
+                  </p>
                 </div>
                 <div className="flex items-center gap-3">
                   {SAMPLE_COVERS.map((sample) => (
@@ -398,7 +495,7 @@ export function WorkbenchView() {
                 className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm font-medium text-slate-700 hover:border-[#0F4C5C] hover:bg-slate-100/70 transition-colors cursor-pointer"
               >
                 <ImageIcon className="h-4 w-4 text-slate-500" />
-                <span>{coverImage ? 'Replace cover image (or drag & drop)' : 'Choose or drag & drop cover image (image/*)'}</span>
+                <span>{coverImage ? 'Change cover photo (or drag & drop)' : 'Choose or drag & drop a photo'}</span>
                 <input type="file" accept="image/*" onChange={handleCoverFileChange} className="sr-only" />
               </label>
 
@@ -425,21 +522,21 @@ export function WorkbenchView() {
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                     <span className="font-mono text-slate-900">{coverImage.name}</span>
                     <span className="font-mono tabular-nums">
-                      {coverImage.width} × {coverImage.height} px · Max {formatBytes(coverImage.capacityBytes)}
+                      {coverImage.width} × {coverImage.height} · Holds up to {formatReadableSize(coverImage.capacityBytes)}
                     </span>
                   </div>
                 </div>
               )}
             </section>
 
-            {/* Step 3: Personal Key & Action */}
+            {/* Step 3: Password & Save */}
             <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
               <div>
                 <label
                   htmlFor="encode-personal-key"
                   className="block text-sm font-semibold text-slate-900"
                 >
-                  3. Personal Key
+                  3. Set a personal password
                 </label>
                 <div className="mt-2 relative">
                   <input
@@ -447,13 +544,13 @@ export function WorkbenchView() {
                     type={showEncodeKey ? 'text' : 'password'}
                     value={encodeKey}
                     onChange={(e) => setEncodeKey(e.target.value)}
-                    placeholder="Enter personal passphrase for AES-256 key derivation"
+                    placeholder="Enter a password to lock your hidden file"
                     className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-3.5 pr-11 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F4C5C] focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20"
                   />
                   <button
                     type="button"
                     onClick={() => setShowEncodeKey((v) => !v)}
-                    aria-label={showEncodeKey ? 'Hide personal key' : 'Show personal key'}
+                    aria-label={showEncodeKey ? 'Hide password' : 'Show password'}
                     className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
                   >
                     {showEncodeKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -468,7 +565,7 @@ export function WorkbenchView() {
                 >
                   <AlertCircle className="h-4 w-4 shrink-0 text-red-600 mt-0.5" />
                   <span>
-                    Encrypted packet ({formatBytes(requiredPacketBytes ?? 0)}) exceeds cover image capacity ({formatBytes(coverImage?.capacityBytes ?? 0)}). Select a higher-resolution cover image or a smaller file.
+                    This file ({formatReadableSize(requiredPacketBytes ?? 0)}) is too large for the chosen photo ({formatReadableSize(coverImage?.capacityBytes ?? 0)} max). Please pick a larger photo or a smaller file.
                   </span>
                 </div>
               )}
@@ -492,25 +589,25 @@ export function WorkbenchView() {
                 {isEncoding ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Encrypting &amp; Embedding PNG...</span>
+                    <span>Locking &amp; Saving Image...</span>
                   </>
                 ) : (
                   <>
                     <Download className="h-4 w-4" />
-                    <span>Encode &amp; Save PNG</span>
+                    <span>Hide File &amp; Download Image</span>
                   </>
                 )}
               </button>
             </section>
           </div>
 
-          {/* Right Column: Capacity Allocation & Output Verification */}
+          {/* Right Column: Space Summary & Result */}
           <aside className="lg:col-span-5 space-y-5">
             <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-slate-900">Capacity Allocation</h3>
+                <h3 className="text-sm font-semibold text-slate-900">Photo Space</h3>
                 <span className="font-mono text-xs tabular-nums text-slate-600">
-                  {coverImage && requiredPacketBytes !== null ? `${capacityRatioPct}% used` : 'Awaiting inputs'}
+                  {coverImage && requiredPacketBytes !== null ? `${capacityRatioPct}% used` : 'Waiting for file & photo'}
                 </span>
               </div>
 
@@ -525,29 +622,31 @@ export function WorkbenchView() {
 
               <dl className="divide-y divide-slate-100 text-xs">
                 <div className="flex items-center justify-between py-2.5">
-                  <dt className="text-slate-600">Raw Input File</dt>
+                  <dt className="text-slate-600">Original File Size</dt>
                   <dd className="font-mono tabular-nums text-slate-900">
-                    {inputFile ? formatBytes(inputFile.sizeBytes) : '—'}
+                    {inputFile ? formatReadableSize(inputFile.originalSizeBytes) : '—'}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between py-2.5">
-                  <dt className="text-slate-600">Packet + GCM Tag + Filename Overhead</dt>
+                  <dt className="text-slate-600">Size After Shrinking</dt>
                   <dd className="font-mono tabular-nums text-slate-900">
-                    {inputFile && requiredPacketBytes !== null
-                      ? formatBytes(requiredPacketBytes - inputFile.sizeBytes)
+                    {inputFile
+                      ? inputFile.prepared.isCompressed
+                        ? `${formatReadableSize(inputFile.prepared.bytes.byteLength)} (${compressionSavedPct}% saved)`
+                        : `${formatReadableSize(inputFile.prepared.bytes.byteLength)}`
                       : '—'}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between py-2.5">
-                  <dt className="text-slate-600 font-medium">Total Encrypted Packet</dt>
+                  <dt className="text-slate-600 font-medium">Space Needed in Photo</dt>
                   <dd className="font-mono tabular-nums font-semibold text-slate-900">
-                    {requiredPacketBytes !== null ? formatBytes(requiredPacketBytes) : '—'}
+                    {requiredPacketBytes !== null ? formatReadableSize(requiredPacketBytes) : '—'}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between py-2.5">
-                  <dt className="text-slate-600 font-medium">Cover Max Capacity (W×H×3/8)</dt>
+                  <dt className="text-slate-600 font-medium">Space Available in Photo</dt>
                   <dd className="font-mono tabular-nums font-semibold text-slate-900">
-                    {coverImage ? formatBytes(coverImage.capacityBytes) : '—'}
+                    {coverImage ? formatReadableSize(coverImage.capacityBytes) : '—'}
                   </dd>
                 </div>
               </dl>
@@ -557,13 +656,13 @@ export function WorkbenchView() {
               <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
                 <div className="flex items-center gap-2 text-emerald-700">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <h3 className="text-sm font-semibold">Lossless Stego PNG Ready</h3>
+                  <h3 className="text-sm font-semibold">Your Hidden Image is Ready</h3>
                 </div>
 
                 <div className="h-44 w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
                   <img
                     src={encodedResult.previewUrl}
-                    alt="Encoded stego PNG preview"
+                    alt="Created image containing hidden file"
                     referrerPolicy="no-referrer"
                     className="h-full w-full object-cover"
                   />
@@ -571,29 +670,14 @@ export function WorkbenchView() {
 
                 <dl className="divide-y divide-slate-100 text-xs">
                   <div className="flex items-center justify-between py-2">
-                    <dt className="text-slate-600">Output Filename</dt>
+                    <dt className="text-slate-600">Saved Image Name</dt>
                     <dd className="font-mono text-slate-900 truncate max-w-[190px]">
                       {encodedResult.suggestedFilename}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between py-2">
-                    <dt className="text-slate-600">Pixels Modified (RGB LSB)</dt>
-                    <dd className="font-mono tabular-nums text-slate-900">
-                      {encodedResult.metrics.pixelsModified.toLocaleString()} /{' '}
-                      {encodedResult.metrics.totalPixels.toLocaleString()}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-slate-600">Salt (16B)</dt>
-                    <dd className="font-mono text-[11px] text-slate-700 truncate max-w-[180px]">
-                      {encodedResult.metrics.saltHex}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <dt className="text-slate-600">GCM IV (12B)</dt>
-                    <dd className="font-mono text-[11px] text-slate-700">
-                      {encodedResult.metrics.ivHex}
-                    </dd>
+                    <dt className="text-slate-600">Password Protection</dt>
+                    <dd className="text-emerald-700 font-medium">Locked &amp; Verified</dd>
                   </div>
                 </dl>
 
@@ -613,7 +697,7 @@ export function WorkbenchView() {
                     className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F4C5C] px-3 py-2 text-xs font-medium text-white hover:bg-[#0B3A47] transition-colors cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
-                    <span>Download PNG</span>
+                    <span>Download Again</span>
                   </button>
                   <button
                     type="button"
@@ -623,15 +707,15 @@ export function WorkbenchView() {
                     }}
                     className="flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
                   >
-                    Send to Decode
+                    Test Extracting It
                   </button>
                 </div>
               </section>
             ) : (
-              <section className="rounded-xl border border-slate-200 bg-white p-5">
-                <h3 className="text-sm font-semibold text-slate-900">Output Verification</h3>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-600">
-                  Once encoded, your lossless PNG downloads automatically and appears here with the exact pixel count modified, 16-byte salt, and 12-byte GCM initialization vector.
+              <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-2">
+                <h3 className="text-sm font-semibold text-slate-900">Sharing Tip</h3>
+                <p className="text-xs leading-relaxed text-slate-600">
+                  Your image downloads automatically as a PNG file. When sending it to someone, always send it as an original file or document—messaging apps that shrink photos will erase the hidden file.
                 </p>
               </section>
             )}
@@ -643,9 +727,11 @@ export function WorkbenchView() {
             <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-base font-semibold text-slate-900">1. Stego PNG Image</h3>
+                  <h3 className="text-base font-semibold text-slate-900">
+                    1. Choose an image with a hidden file
+                  </h3>
                   <p className="text-xs text-slate-600">
-                    Select a PNG created by StegoVault Android or this workbench.
+                    Select the PNG image you saved earlier.
                   </p>
                 </div>
                 {encodedResult && (
@@ -654,7 +740,7 @@ export function WorkbenchView() {
                     onClick={handleUseLastEncodedPng}
                     className="text-xs font-medium text-[#0F4C5C] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Load last encoded PNG
+                    Use image I just created
                   </button>
                 )}
               </div>
@@ -669,7 +755,7 @@ export function WorkbenchView() {
                 className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm font-medium text-slate-700 hover:border-[#0F4C5C] hover:bg-slate-100/70 transition-colors cursor-pointer"
               >
                 <ImageIcon className="h-4 w-4 text-slate-500" />
-                <span>{stegoImage ? 'Replace stego PNG' : 'Choose stego PNG (image/png)'}</span>
+                <span>{stegoImage ? 'Change image (or drag & drop)' : 'Choose or drag & drop PNG image'}</span>
                 <input
                   type="file"
                   accept="image/png"
@@ -683,7 +769,7 @@ export function WorkbenchView() {
                   <div className="h-52 w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-100">
                     <img
                       src={stegoImage.url}
-                      alt={`Stego PNG preview for ${stegoImage.name}`}
+                      alt={`Selected image preview for ${stegoImage.name}`}
                       referrerPolicy="no-referrer"
                       className="h-full w-full object-cover"
                     />
@@ -691,7 +777,7 @@ export function WorkbenchView() {
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
                     <span className="font-mono text-slate-900">{stegoImage.name}</span>
                     <span className="font-mono tabular-nums">
-                      {stegoImage.width} × {stegoImage.height} px
+                      {stegoImage.width} × {stegoImage.height}
                     </span>
                   </div>
                 </div>
@@ -704,7 +790,7 @@ export function WorkbenchView() {
                   htmlFor="decode-personal-key"
                   className="block text-sm font-semibold text-slate-900"
                 >
-                  2. Personal Key
+                  2. Enter the personal password
                 </label>
                 <div className="mt-2 relative">
                   <input
@@ -712,13 +798,13 @@ export function WorkbenchView() {
                     type={showDecodeKey ? 'text' : 'password'}
                     value={decodeKey}
                     onChange={(e) => setDecodeKey(e.target.value)}
-                    placeholder="Enter the personal key used during encoding"
+                    placeholder="Enter the password used to lock this image"
                     className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-3.5 pr-11 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F4C5C] focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20"
                   />
                   <button
                     type="button"
                     onClick={() => setShowDecodeKey((v) => !v)}
-                    aria-label={showDecodeKey ? 'Hide personal key' : 'Show personal key'}
+                    aria-label={showDecodeKey ? 'Hide password' : 'Show password'}
                     className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-800 cursor-pointer"
                   >
                     {showDecodeKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
@@ -745,12 +831,12 @@ export function WorkbenchView() {
                 {isDecoding ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>Extracting &amp; Decrypting...</span>
+                    <span>Unlocking &amp; Extracting...</span>
                   </>
                 ) : (
                   <>
                     <LockOpen className="h-4 w-4" />
-                    <span>Decode &amp; Extract File</span>
+                    <span>Unlock &amp; Extract File</span>
                   </>
                 )}
               </button>
@@ -762,31 +848,73 @@ export function WorkbenchView() {
               <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
                 <div className="flex items-center gap-2 text-emerald-700">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <h3 className="text-sm font-semibold">Authenticated Payload Extracted</h3>
+                  <h3 className="text-sm font-semibold">Hidden File Unlocked</h3>
                 </div>
 
                 <dl className="divide-y divide-slate-100 text-xs">
                   <div className="flex items-center justify-between py-2.5">
-                    <dt className="text-slate-600">Restored Filename</dt>
+                    <dt className="text-slate-600">Original File Name</dt>
                     <dd className="font-mono font-semibold text-slate-900 truncate max-w-[200px]">
                       {decodedResult.filename}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between py-2.5">
-                    <dt className="text-slate-600">Extracted Byte Size</dt>
+                    <dt className="text-slate-600">File Size</dt>
                     <dd className="font-mono tabular-nums text-slate-900">
-                      {formatBytes(decodedResult.data.byteLength)}
+                      {formatReadableSize(decodedResult.data.byteLength)}
                     </dd>
                   </div>
                   <div className="flex items-center justify-between py-2.5">
-                    <dt className="text-slate-600">Magic Header</dt>
-                    <dd className="font-mono text-emerald-700">STEG verified</dd>
-                  </div>
-                  <div className="flex items-center justify-between py-2.5">
-                    <dt className="text-slate-600">AES-256-GCM Tag</dt>
-                    <dd className="font-mono text-emerald-700">128-bit valid</dd>
+                    <dt className="text-slate-600">Status</dt>
+                    <dd className="text-emerald-700 font-medium">Verified &amp; Ready</dd>
                   </div>
                 </dl>
+
+                {decodedPreview && (
+                  <div className="space-y-2">
+                    <div className="text-xs font-medium text-slate-700">Preview</div>
+                    {decodedPreview.kind === 'image' && (
+                      <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                        <img
+                          src={decodedPreview.url}
+                          alt={`Preview of ${decodedResult.filename}`}
+                          referrerPolicy="no-referrer"
+                          className="max-h-64 w-full object-contain"
+                        />
+                      </div>
+                    )}
+                    {decodedPreview.kind === 'text' && (
+                      <pre className="max-h-60 overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-3 font-mono text-xs leading-relaxed text-slate-800 whitespace-pre-wrap break-words">
+                        {decodedPreview.textContent}
+                      </pre>
+                    )}
+                    {decodedPreview.kind === 'audio' && (
+                      <audio controls src={decodedPreview.url} className="w-full" />
+                    )}
+                    {decodedPreview.kind === 'video' && (
+                      <video
+                        controls
+                        src={decodedPreview.url}
+                        className="max-h-64 w-full rounded-lg border border-slate-200 bg-black"
+                      />
+                    )}
+                    {decodedPreview.kind === 'pdf' && (
+                      <iframe
+                        src={decodedPreview.url}
+                        title={`Preview of ${decodedResult.filename}`}
+                        className="h-64 w-full rounded-lg border border-slate-200 bg-slate-50"
+                      />
+                    )}
+                    {decodedPreview.kind === 'binary' && (
+                      <div className="flex items-center gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600">
+                        <FileText className="h-4 w-4 shrink-0 text-slate-400" />
+                        <span>
+                          This file type cannot be previewed directly. Click below to download it.
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <button
                   type="button"
@@ -794,14 +922,14 @@ export function WorkbenchView() {
                   className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-[#0F4C5C] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#0B3A47] transition-colors cursor-pointer"
                 >
                   <Download className="h-4 w-4" />
-                  <span>Save {decodedResult.filename}</span>
+                  <span>Download {decodedResult.filename}</span>
                 </button>
               </section>
             ) : (
               <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-2">
-                <h3 className="text-sm font-semibold text-slate-900">Extraction Verification</h3>
+                <h3 className="text-sm font-semibold text-slate-900">Unlocking Your File</h3>
                 <p className="text-xs leading-relaxed text-slate-600">
-                  Extraction validates the 32-byte outer header, verifies the 128-bit AES-GCM authentication tag, checks the 4-byte <span className="font-mono text-slate-800">STEG</span> magic signature, and restores the exact original filename before saving.
+                  Enter the same password used when hiding the file. Your original file and file name will be restored automatically for you to save.
                 </p>
               </section>
             )}

@@ -9,6 +9,7 @@ import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stegovault.android.crypto.DecryptedFile
+import com.stegovault.android.crypto.PreparedPayload
 import com.stegovault.android.crypto.StegoCrypto
 import com.stegovault.android.crypto.StegoCryptoException
 import com.stegovault.android.stego.LsbSteganography
@@ -24,8 +25,15 @@ import kotlinx.coroutines.withContext
 data class SelectedFileInfo(
     val uri: Uri,
     val name: String,
-    val sizeBytes: Long
-)
+    val originalSizeBytes: Long,
+    val preparedPayload: PreparedPayload
+) {
+    val effectiveSizeBytes: Long
+        get() = preparedPayload.bytes.size.toLong()
+
+    val isCompressed: Boolean
+        get() = preparedPayload.isCompressed
+}
 
 data class SelectedImageInfo(
     val uri: Uri,
@@ -34,6 +42,12 @@ data class SelectedImageInfo(
     val height: Int,
     val capacityBytes: Long,
     val previewBitmap: Bitmap
+)
+
+data class DecodedPreviewResult(
+    val file: DecryptedFile,
+    val previewBitmap: Bitmap? = null,
+    val previewText: String? = null
 )
 
 data class StegoUiState(
@@ -47,14 +61,14 @@ data class StegoUiState(
     val stegoImage: SelectedImageInfo? = null,
     val decodeKey: String = "",
     val isDecodeKeyVisible: Boolean = false,
-    val pendingDecryptedFile: DecryptedFile? = null,
+    val decodedPreview: DecodedPreviewResult? = null,
     // Shared status
     val isProcessing: Boolean = false,
     val statusMessage: String? = null,
     val errorMessage: String? = null
 ) {
     val requiredPayloadBytes: Long?
-        get() = inputFile?.let { StegoCrypto.estimatePacketSizeBytes(it.name, it.sizeBytes) }
+        get() = inputFile?.let { StegoCrypto.estimatePacketSizeBytes(it.name, it.effectiveSizeBytes) }
 
     val exceedsCapacity: Boolean
         get() {
@@ -101,16 +115,12 @@ class StegoViewModel : ViewModel() {
         _uiState.update { it.copy(isDecodeKeyVisible = !it.isDecodeKeyVisible) }
     }
 
-    fun clearMessages() {
-        _uiState.update { it.copy(errorMessage = null, statusMessage = null) }
-    }
-
     fun onInputFileSelected(context: Context, uri: Uri) {
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true, errorMessage = null, statusMessage = null) }
             try {
                 val info = withContext(Dispatchers.Default) {
-                    queryFileInfo(context.contentResolver, uri)
+                    loadAndCompressFileInfo(context.contentResolver, uri)
                 }
                 _uiState.update { it.copy(inputFile = info, isProcessing = false) }
             } catch (e: Exception) {
@@ -145,7 +155,14 @@ class StegoViewModel : ViewModel() {
 
     fun onStegoImageSelected(context: Context, uri: Uri) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isProcessing = true, errorMessage = null, statusMessage = null) }
+            _uiState.update {
+                it.copy(
+                    isProcessing = true,
+                    errorMessage = null,
+                    statusMessage = null,
+                    decodedPreview = null
+                )
+            }
             try {
                 val imageInfo = withContext(Dispatchers.Default) {
                     loadImageInfo(context.contentResolver, uri)
@@ -179,12 +196,9 @@ class StegoViewModel : ViewModel() {
             try {
                 val packetSize = withContext(Dispatchers.Default) {
                     val resolver = context.contentResolver
-                    val fileBytes = resolver.openInputStream(fileInfo.uri)?.use { it.readBytes() }
-                        ?: throw StegoEncodingException("Could not open input file for reading.")
-
-                    val packet = StegoCrypto.encrypt(
+                    val packet = StegoCrypto.encryptPrepared(
                         filename = fileInfo.name,
-                        fileBytes = fileBytes,
+                        prepared = fileInfo.preparedPayload,
                         personalKey = personalKey
                     )
 
@@ -202,10 +216,11 @@ class StegoViewModel : ViewModel() {
                     packet.size
                 }
 
+                val compressionNote = if (fileInfo.isCompressed) " (compressed)" else ""
                 _uiState.update {
                     it.copy(
                         isProcessing = false,
-                        statusMessage = "Encoded ${fileInfo.name} ($packetSize encrypted bytes) into lossless PNG."
+                        statusMessage = "Hidden ${fileInfo.name}$compressionNote ($packetSize bytes) inside PNG."
                     )
                 }
             } catch (e: Exception) {
@@ -219,7 +234,7 @@ class StegoViewModel : ViewModel() {
         }
     }
 
-    fun extractAndPrepareSave(context: Context, onReadyToSave: (String) -> Unit) {
+    fun decodeForPreview(context: Context) {
         val state = _uiState.value
         val stegoInfo = state.stegoImage ?: return
         val personalKey = state.decodeKey
@@ -230,11 +245,11 @@ class StegoViewModel : ViewModel() {
                     isProcessing = true,
                     errorMessage = null,
                     statusMessage = null,
-                    pendingDecryptedFile = null
+                    decodedPreview = null
                 )
             }
             try {
-                val decrypted = withContext(Dispatchers.Default) {
+                val previewResult = withContext(Dispatchers.Default) {
                     val resolver = context.contentResolver
                     val stegoBitmap = resolver.openInputStream(stegoInfo.uri)?.use {
                         LsbSteganography.decodeBitmapUnpremultiplied(it)
@@ -246,16 +261,16 @@ class StegoViewModel : ViewModel() {
                         stegoBitmap.recycle()
                     }
 
-                    StegoCrypto.decrypt(packet, personalKey)
+                    val decrypted = StegoCrypto.decrypt(packet, personalKey)
+                    buildPreviewResult(decrypted)
                 }
 
                 _uiState.update {
                     it.copy(
                         isProcessing = false,
-                        pendingDecryptedFile = decrypted
+                        decodedPreview = previewResult
                     )
                 }
-                onReadyToSave(decrypted.filename)
             } catch (e: StegoCryptoException) {
                 _uiState.update {
                     it.copy(isProcessing = false, errorMessage = e.message)
@@ -275,8 +290,8 @@ class StegoViewModel : ViewModel() {
         }
     }
 
-    fun writePendingDecryptedFile(context: Context, outputUri: Uri) {
-        val decrypted = _uiState.value.pendingDecryptedFile ?: return
+    fun writeDecodedFile(context: Context, outputUri: Uri) {
+        val decrypted = _uiState.value.decodedPreview?.file ?: return
 
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true, errorMessage = null) }
@@ -290,61 +305,74 @@ class StegoViewModel : ViewModel() {
                 _uiState.update {
                     it.copy(
                         isProcessing = false,
-                        pendingDecryptedFile = null,
-                        statusMessage = "Restored ${decrypted.filename} (${decrypted.data.size} bytes)."
+                        statusMessage = "Saved ${decrypted.filename} (${decrypted.data.size} bytes)."
                     )
                 }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isProcessing = false,
-                        errorMessage = e.message ?: "Failed to write restored file."
+                        errorMessage = e.message ?: "Failed to save restored file."
                     )
                 }
             }
         }
     }
 
-    fun cancelPendingSave() {
-        _uiState.update { it.copy(pendingDecryptedFile = null) }
+    private fun buildPreviewResult(decrypted: DecryptedFile): DecodedPreviewResult {
+        val bitmap = BitmapFactory.decodeByteArray(decrypted.data, 0, decrypted.data.size)
+        if (bitmap != null) {
+            return DecodedPreviewResult(file = decrypted, previewBitmap = bitmap)
+        }
+
+        val textPreview = extractPrintableTextPreview(decrypted.data)
+        return DecodedPreviewResult(file = decrypted, previewText = textPreview)
     }
 
-    private fun queryFileInfo(resolver: ContentResolver, uri: Uri): SelectedFileInfo {
-        var displayName = "selected_file"
-        var sizeBytes = -1L
+    private fun extractPrintableTextPreview(bytes: ByteArray): String? {
+        if (bytes.isEmpty()) return ""
+        val sampleLimit = minOf(bytes.size, 8192)
+        for (i in 0 until sampleLimit) {
+            val b = bytes[i].toInt() and 0xFF
+            if (b == 0) return null // binary NUL byte
+        }
+        val decoded = String(bytes, 0, sampleLimit, Charsets.UTF_8)
+        val nonPrintableCount = decoded.count { ch ->
+            ch.isISOControl() && ch != '\n' && ch != '\r' && ch != '\t'
+        }
+        if (nonPrintableCount > decoded.length / 20) return null
+        return if (bytes.size > sampleLimit) "${decoded.take(4000)}\n..." else decoded.take(4000)
+    }
 
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+    private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String {
+        var displayName = "selected_file"
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { cursor ->
                 if (cursor.moveToFirst()) {
                     val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
                     if (nameIdx != -1 && !cursor.isNull(nameIdx)) {
                         displayName = cursor.getString(nameIdx)
                     }
-                    if (sizeIdx != -1 && !cursor.isNull(sizeIdx)) {
-                        sizeBytes = cursor.getLong(sizeIdx)
-                    }
                 }
             }
+        return displayName
+    }
 
-        if (sizeBytes < 0L) {
-            sizeBytes = resolver.openInputStream(uri)?.use { stream ->
-                var total = 0L
-                val buf = ByteArray(8192)
-                while (true) {
-                    val read = stream.read(buf)
-                    if (read == -1) break
-                    total += read
-                }
-                total
-            } ?: 0L
-        }
-
-        return SelectedFileInfo(uri = uri, name = displayName, sizeBytes = sizeBytes)
+    private fun loadAndCompressFileInfo(resolver: ContentResolver, uri: Uri): SelectedFileInfo {
+        val displayName = queryDisplayName(resolver, uri)
+        val rawBytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw StegoEncodingException("Could not open selected input file.")
+        val prepared = StegoCrypto.compressIfSmaller(rawBytes)
+        return SelectedFileInfo(
+            uri = uri,
+            name = displayName,
+            originalSizeBytes = rawBytes.size.toLong(),
+            preparedPayload = prepared
+        )
     }
 
     private fun loadImageInfo(resolver: ContentResolver, uri: Uri): SelectedImageInfo {
-        val fileInfo = queryFileInfo(resolver, uri)
+        val displayName = queryDisplayName(resolver, uri)
 
         val boundsOptions = BitmapFactory.Options().apply {
             inJustDecodeBounds = true
@@ -374,7 +402,7 @@ class StegoViewModel : ViewModel() {
 
         return SelectedImageInfo(
             uri = uri,
-            name = fileInfo.name,
+            name = displayName,
             width = fullWidth,
             height = fullHeight,
             capacityBytes = LsbSteganography.calculateCapacityBytes(fullWidth, fullHeight),

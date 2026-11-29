@@ -47,18 +47,7 @@ export default function App() {
                   : 'hover:text-slate-900'
               }`}
             >
-              Web App
-            </button>
-            <button
-              type="button"
-              onClick={() => setSection('android')}
-              className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer pb-0.5 ${
-                section === 'android'
-                  ? 'text-slate-900 border-b-2 border-[#0F4C5C]'
-                  : 'hover:text-slate-900'
-              }`}
-            >
-              Android Source
+              Hide &amp; Extract
             </button>
             <button
               type="button"
@@ -69,7 +58,18 @@ export default function App() {
                   : 'hover:text-slate-900'
               }`}
             >
-              Packet Spec
+              How It Works
+            </button>
+            <button
+              type="button"
+              onClick={() => setSection('android')}
+              className={`whitespace-nowrap shrink-0 transition-colors cursor-pointer pb-0.5 ${
+                section === 'android'
+                  ? 'text-slate-900 border-b-2 border-[#0F4C5C]'
+                  : 'hover:text-slate-900'
+              }`}
+            >
+              Android Code
             </button>
           </nav>
 

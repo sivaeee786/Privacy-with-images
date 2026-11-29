@@ -1,8 +1,12 @@
 package com.stegovault.android.crypto
 
+import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.security.SecureRandom
+import java.util.zip.DataFormatException
+import java.util.zip.Deflater
+import java.util.zip.Inflater
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.SecretKeyFactory
@@ -12,17 +16,38 @@ import javax.crypto.spec.SecretKeySpec
 
 data class DecryptedFile(
     val filename: String,
-    val data: ByteArray
+    val data: ByteArray,
+    val wasCompressed: Boolean = false
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
         if (other !is DecryptedFile) return false
-        return filename == other.filename && data.contentEquals(other.data)
+        return filename == other.filename &&
+            data.contentEquals(other.data) &&
+            wasCompressed == other.wasCompressed
     }
 
     override fun hashCode(): Int {
         var result = filename.hashCode()
         result = 31 * result + data.contentHashCode()
+        result = 31 * result + wasCompressed.hashCode()
+        return result
+    }
+}
+
+data class PreparedPayload(
+    val bytes: ByteArray,
+    val isCompressed: Boolean
+) {
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PreparedPayload) return false
+        return isCompressed == other.isCompressed && bytes.contentEquals(other.bytes)
+    }
+
+    override fun hashCode(): Int {
+        var result = bytes.contentHashCode()
+        result = 31 * result + isCompressed.hashCode()
         return result
     }
 }
@@ -42,26 +67,64 @@ object StegoCrypto {
     const val IV_BYTES = 12
     const val HEADER_BYTES = SALT_BYTES + IV_BYTES + Int.SIZE_BYTES // 32 bytes
 
-    private val MAGIC = byteArrayOf(0x53, 0x54, 0x45, 0x47) // "STEG"
+    private val MAGIC_RAW = byteArrayOf(0x53, 0x54, 0x45, 0x47)        // "STEG"
+    private val MAGIC_COMPRESSED = byteArrayOf(0x53, 0x54, 0x47, 0x5A) // "STGZ"
     private val secureRandom = SecureRandom()
 
     /**
      * Exact encrypted packet byte length for capacity pre-checks in the UI:
      * [16B salt] + [12B IV] + [4B ciphertextLen] +
-     *   ciphertext([4B magic] + [2B filenameLen] + [UTF-8 filename] + [4B fileSize] + [raw bytes] + [16B GCM tag])
+     *   ciphertext([4B magic] + [2B filenameLen] + [UTF-8 filename] + [4B payloadSize] + [payload bytes] + [16B GCM tag])
      */
-    fun estimatePacketSizeBytes(filename: String, fileSizeBytes: Long): Long {
+    fun estimatePacketSizeBytes(filename: String, payloadSizeBytes: Long): Long {
         val filenameBytes = filename.toByteArray(Charsets.UTF_8).size.toLong()
-        val plaintextSize = MAGIC.size.toLong() +
+        val plaintextSize = MAGIC_RAW.size.toLong() +
             Short.SIZE_BYTES.toLong() +
             filenameBytes +
             Int.SIZE_BYTES.toLong() +
-            fileSizeBytes
+            payloadSizeBytes
         val ciphertextSize = plaintextSize + GCM_TAG_BYTES.toLong()
         return HEADER_BYTES.toLong() + ciphertextSize
     }
 
+    /**
+     * Compresses fileBytes using zlib DEFLATE only when the compressed stream is strictly smaller.
+     */
+    fun compressIfSmaller(fileBytes: ByteArray): PreparedPayload {
+        if (fileBytes.isEmpty()) {
+            return PreparedPayload(bytes = fileBytes, isCompressed = false)
+        }
+
+        val deflater = Deflater(Deflater.BEST_COMPRESSION)
+        val out = ByteArrayOutputStream(fileBytes.size)
+        val buffer = ByteArray(8192)
+
+        try {
+            deflater.setInput(fileBytes)
+            deflater.finish()
+            while (!deflater.finished()) {
+                val count = deflater.deflate(buffer)
+                if (count == 0) break
+                out.write(buffer, 0, count)
+            }
+        } finally {
+            deflater.end()
+        }
+
+        val compressed = out.toByteArray()
+        return if (compressed.size < fileBytes.size) {
+            PreparedPayload(bytes = compressed, isCompressed = true)
+        } else {
+            PreparedPayload(bytes = fileBytes, isCompressed = false)
+        }
+    }
+
     fun encrypt(filename: String, fileBytes: ByteArray, personalKey: String): ByteArray {
+        val prepared = compressIfSmaller(fileBytes)
+        return encryptPrepared(filename, prepared, personalKey)
+    }
+
+    fun encryptPrepared(filename: String, prepared: PreparedPayload, personalKey: String): ByteArray {
         require(personalKey.isNotEmpty()) { "Personal key must not be empty." }
 
         val cleanFilename = filename.ifBlank { "hidden_file" }
@@ -70,14 +133,17 @@ object StegoCrypto {
             throw StegoCryptoException("Filename exceeds maximum supported length (65535 UTF-8 bytes).")
         }
 
-        // Pack plaintext: [4-byte magic "STEG"] + [2-byte filename length] + [UTF-8 filename] + [4-byte file size] + [raw file bytes]
-        val plaintextSize = MAGIC.size + Short.SIZE_BYTES + filenameBytes.size + Int.SIZE_BYTES + fileBytes.size
+        val magic = if (prepared.isCompressed) MAGIC_COMPRESSED else MAGIC_RAW
+        val payloadBytes = prepared.bytes
+
+        // Pack plaintext: [4-byte magic "STEG"/"STGZ"] + [2-byte filename length] + [UTF-8 filename] + [4-byte payload size] + [payload bytes]
+        val plaintextSize = magic.size + Short.SIZE_BYTES + filenameBytes.size + Int.SIZE_BYTES + payloadBytes.size
         val plaintextBuffer = ByteBuffer.allocate(plaintextSize).order(ByteOrder.BIG_ENDIAN).apply {
-            put(MAGIC)
+            put(magic)
             putShort(filenameBytes.size.toShort())
             put(filenameBytes)
-            putInt(fileBytes.size)
-            put(fileBytes)
+            putInt(payloadBytes.size)
+            put(payloadBytes)
         }
         val plaintext = plaintextBuffer.array()
 
@@ -110,7 +176,7 @@ object StegoCrypto {
         if (personalKey.isEmpty()) {
             throw StegoCryptoException("Please enter the personal key.")
         }
-        if (packet.size < HEADER_BYTES + GCM_TAG_BYTES + MAGIC.size) {
+        if (packet.size < HEADER_BYTES + GCM_TAG_BYTES + MAGIC_RAW.size) {
             throw StegoCryptoException("No hidden file found in this image.")
         }
 
@@ -146,14 +212,16 @@ object StegoCrypto {
     }
 
     private fun unpackPlaintext(plaintext: ByteArray): DecryptedFile {
-        if (plaintext.size < MAGIC.size + Short.SIZE_BYTES + Int.SIZE_BYTES) {
+        if (plaintext.size < MAGIC_RAW.size + Short.SIZE_BYTES + Int.SIZE_BYTES) {
             throw StegoCryptoException("Invalid hidden payload structure.")
         }
 
         val buffer = ByteBuffer.wrap(plaintext).order(ByteOrder.BIG_ENDIAN)
-        val magic = ByteArray(MAGIC.size).also { buffer.get(it) }
-        if (!magic.contentEquals(MAGIC)) {
-            throw StegoCryptoException("No hidden file found: invalid magic signature.")
+        val magic = ByteArray(MAGIC_RAW.size).also { buffer.get(it) }
+        val isCompressed = when {
+            magic.contentEquals(MAGIC_COMPRESSED) -> true
+            magic.contentEquals(MAGIC_RAW) -> false
+            else -> throw StegoCryptoException("No hidden file found: invalid magic signature.")
         }
 
         val filenameLength = buffer.short.toInt() and 0xFFFF
@@ -164,13 +232,37 @@ object StegoCrypto {
         val filenameBytes = ByteArray(filenameLength).also { buffer.get(it) }
         val filename = String(filenameBytes, Charsets.UTF_8)
 
-        val fileSize = buffer.int
-        if (fileSize < 0 || fileSize != buffer.remaining()) {
+        val payloadSize = buffer.int
+        if (payloadSize < 0 || payloadSize != buffer.remaining()) {
             throw StegoCryptoException("Corrupted file length in hidden payload.")
         }
 
-        val fileData = ByteArray(fileSize).also { buffer.get(it) }
-        return DecryptedFile(filename = filename, data = fileData)
+        val storedBytes = ByteArray(payloadSize).also { buffer.get(it) }
+        val restoredBytes = if (isCompressed) inflateZlib(storedBytes) else storedBytes
+        return DecryptedFile(filename = filename, data = restoredBytes, wasCompressed = isCompressed)
+    }
+
+    private fun inflateZlib(compressedBytes: ByteArray): ByteArray {
+        val inflater = Inflater()
+        val out = ByteArrayOutputStream(compressedBytes.size * 2)
+        val buffer = ByteArray(8192)
+
+        return try {
+            inflater.setInput(compressedBytes)
+            while (!inflater.finished()) {
+                val count = inflater.inflate(buffer)
+                if (count == 0) {
+                    if (inflater.needsInput() || inflater.needsDictionary()) break
+                } else {
+                    out.write(buffer, 0, count)
+                }
+            }
+            out.toByteArray()
+        } catch (e: DataFormatException) {
+            throw StegoCryptoException("Corrupted compressed payload inside image.", e)
+        } finally {
+            inflater.end()
+        }
     }
 
     private fun deriveAesKey(passwordChars: CharArray, salt: ByteArray): ByteArray {
