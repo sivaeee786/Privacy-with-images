@@ -233,7 +233,14 @@ private fun EncodeTabContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (file.isCompressed && file.originalSizeBytes > 0) {
+                if (file.resizeSummary != null && file.originalSizeBytes > 0) {
+                    val savedPct = ((file.originalSizeBytes - file.effectiveSizeBytes) * 100) / file.originalSizeBytes
+                    Text(
+                        text = "${file.resizeSummary} · ${formatBytes(file.effectiveSizeBytes)} (-$savedPct%)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else if (file.preparedPayload.isCompressed && file.originalSizeBytes > 0) {
                     val savedPct = ((file.originalSizeBytes - file.effectiveSizeBytes) * 100) / file.originalSizeBytes
                     Text(
                         text = "Compressed Payload: ${formatBytes(file.effectiveSizeBytes)} (-$savedPct%)",

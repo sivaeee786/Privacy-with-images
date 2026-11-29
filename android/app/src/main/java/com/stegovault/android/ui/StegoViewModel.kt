@@ -14,6 +14,10 @@ import com.stegovault.android.crypto.StegoCrypto
 import com.stegovault.android.crypto.StegoCryptoException
 import com.stegovault.android.stego.LsbSteganography
 import com.stegovault.android.stego.StegoEncodingException
+import java.io.ByteArrayOutputStream
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -24,15 +28,39 @@ import kotlinx.coroutines.withContext
 
 data class SelectedFileInfo(
     val uri: Uri,
-    val name: String,
+    val originalName: String,
+    val originalBytes: ByteArray,
     val originalSizeBytes: Long,
-    val preparedPayload: PreparedPayload
+    val originalPrepared: PreparedPayload,
+    val isImage: Boolean,
+    val name: String,
+    val preparedPayload: PreparedPayload,
+    val resizeSummary: String? = null
 ) {
     val effectiveSizeBytes: Long
         get() = preparedPayload.bytes.size.toLong()
 
     val isCompressed: Boolean
-        get() = preparedPayload.isCompressed
+        get() = preparedPayload.isCompressed || resizeSummary != null
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is SelectedFileInfo) return false
+        return uri == other.uri &&
+            name == other.name &&
+            originalSizeBytes == other.originalSizeBytes &&
+            preparedPayload == other.preparedPayload &&
+            resizeSummary == other.resizeSummary
+    }
+
+    override fun hashCode(): Int {
+        var result = uri.hashCode()
+        result = 31 * result + name.hashCode()
+        result = 31 * result + originalSizeBytes.hashCode()
+        result = 31 * result + preparedPayload.hashCode()
+        result = 31 * result + (resizeSummary?.hashCode() ?: 0)
+        return result
+    }
 }
 
 data class SelectedImageInfo(
@@ -119,8 +147,10 @@ class StegoViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true, errorMessage = null, statusMessage = null) }
             try {
+                val currentCover = _uiState.value.coverImage
                 val info = withContext(Dispatchers.Default) {
-                    loadAndCompressFileInfo(context.contentResolver, uri)
+                    val base = loadAndCompressFileInfo(context.contentResolver, uri)
+                    fitInputToCoverCapacity(base, currentCover)
                 }
                 _uiState.update { it.copy(inputFile = info, isProcessing = false) }
             } catch (e: Exception) {
@@ -138,10 +168,19 @@ class StegoViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true, errorMessage = null, statusMessage = null) }
             try {
-                val imageInfo = withContext(Dispatchers.Default) {
-                    loadImageInfo(context.contentResolver, uri)
+                val currentInput = _uiState.value.inputFile
+                val (imageInfo, fittedInput) = withContext(Dispatchers.Default) {
+                    val cover = loadImageInfo(context.contentResolver, uri)
+                    val updatedInput = currentInput?.let { fitInputToCoverCapacity(it, cover) }
+                    cover to updatedInput
                 }
-                _uiState.update { it.copy(coverImage = imageInfo, isProcessing = false) }
+                _uiState.update {
+                    it.copy(
+                        coverImage = imageInfo,
+                        inputFile = fittedInput ?: it.inputFile,
+                        isProcessing = false
+                    )
+                }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -216,11 +255,15 @@ class StegoViewModel : ViewModel() {
                     packet.size
                 }
 
-                val compressionNote = if (fileInfo.isCompressed) " (compressed)" else ""
+                val note = when {
+                    fileInfo.resizeSummary != null -> " (resized photo)"
+                    fileInfo.preparedPayload.isCompressed -> " (compressed)"
+                    else -> ""
+                }
                 _uiState.update {
                     it.copy(
                         isProcessing = false,
-                        statusMessage = "Hidden ${fileInfo.name}$compressionNote ($packetSize bytes) inside PNG."
+                        statusMessage = "Hidden ${fileInfo.name}$note ($packetSize bytes) inside PNG."
                     )
                 }
             } catch (e: Exception) {
@@ -334,7 +377,7 @@ class StegoViewModel : ViewModel() {
         val sampleLimit = minOf(bytes.size, 8192)
         for (i in 0 until sampleLimit) {
             val b = bytes[i].toInt() and 0xFF
-            if (b == 0) return null // binary NUL byte
+            if (b == 0) return null
         }
         val decoded = String(bytes, 0, sampleLimit, Charsets.UTF_8)
         val nonPrintableCount = decoded.count { ch ->
@@ -342,6 +385,114 @@ class StegoViewModel : ViewModel() {
         }
         if (nonPrintableCount > decoded.length / 20) return null
         return if (bytes.size > sampleLimit) "${decoded.take(4000)}\n..." else decoded.take(4000)
+    }
+
+    private fun fitInputToCoverCapacity(
+        info: SelectedFileInfo,
+        cover: SelectedImageInfo?
+    ): SelectedFileInfo {
+        if (!info.isImage || cover == null) {
+            return info.copy(
+                name = info.originalName,
+                preparedPayload = info.originalPrepared,
+                resizeSummary = null
+            )
+        }
+
+        val originalNeeded = StegoCrypto.estimatePacketSizeBytes(
+            info.originalName,
+            info.originalPrepared.bytes.size.toLong()
+        )
+        if (originalNeeded <= cover.capacityBytes) {
+            return info.copy(
+                name = info.originalName,
+                preparedPayload = info.originalPrepared,
+                resizeSummary = null
+            )
+        }
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(info.originalBytes, 0, info.originalBytes.size, bounds)
+        val origW = bounds.outWidth
+        val origH = bounds.outHeight
+        if (origW <= 0 || origH <= 0) return info
+
+        val jpgName = info.originalName.substringBeforeLast('.') + ".jpg"
+        val overhead = StegoCrypto.estimatePacketSizeBytes(jpgName, 0L)
+        val targetPayloadBytes = cover.capacityBytes - overhead
+        if (targetPayloadBytes <= 512L) return info
+
+        val origMaxDim = max(origW, origH)
+        var sampleSize = 1
+        while ((origMaxDim / sampleSize) > 2048) {
+            sampleSize *= 2
+        }
+        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val baseBitmap = BitmapFactory.decodeByteArray(info.originalBytes, 0, info.originalBytes.size, decodeOpts)
+            ?: return info
+
+        val candidateDims = listOf(1600, 1280, 1024, 800, 640, 480, 320, 240)
+            .map { min(origMaxDim, it) }
+            .filter { it >= 120 }
+            .distinct()
+            .sortedDescending()
+        val qualities = listOf(82, 72, 60, 48, 36)
+
+        var bestBytes: ByteArray? = null
+        var bestW = origW
+        var bestH = origH
+
+        try {
+            for (maxDim in candidateDims) {
+                val scale = min(1.0f, maxDim.toFloat() / origMaxDim.toFloat())
+                val targetW = max(1, (origW * scale).roundToInt())
+                val targetH = max(1, (origH * scale).roundToInt())
+                val scaled = if (baseBitmap.width == targetW && baseBitmap.height == targetH) {
+                    baseBitmap
+                } else {
+                    Bitmap.createScaledBitmap(baseBitmap, targetW, targetH, true)
+                }
+
+                try {
+                    for (quality in qualities) {
+                        val out = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                        val jpegBytes = out.toByteArray()
+
+                        if (bestBytes == null || jpegBytes.size < bestBytes.size) {
+                            bestBytes = jpegBytes
+                            bestW = targetW
+                            bestH = targetH
+                        }
+
+                        if (jpegBytes.size.toLong() <= targetPayloadBytes) {
+                            return info.copy(
+                                name = jpgName,
+                                preparedPayload = PreparedPayload(jpegBytes, isCompressed = false),
+                                resizeSummary = "Auto-resized ${origW}×${origH} → ${targetW}×${targetH}"
+                            )
+                        }
+                    }
+                } finally {
+                    if (scaled !== baseBitmap) {
+                        scaled.recycle()
+                    }
+                }
+            }
+        } finally {
+            baseBitmap.recycle()
+        }
+
+        val fallbackBytes = bestBytes ?: return info
+        return if (fallbackBytes.size < info.originalPrepared.bytes.size) {
+            info.copy(
+                name = jpgName,
+                preparedPayload = PreparedPayload(fallbackBytes, isCompressed = false),
+                resizeSummary = "Auto-resized ${origW}×${origH} → ${bestW}×${bestH}"
+            )
+        } else {
+            info
+        }
     }
 
     private fun queryDisplayName(resolver: ContentResolver, uri: Uri): String {
@@ -360,13 +511,29 @@ class StegoViewModel : ViewModel() {
 
     private fun loadAndCompressFileInfo(resolver: ContentResolver, uri: Uri): SelectedFileInfo {
         val displayName = queryDisplayName(resolver, uri)
+        val mimeType = resolver.getType(uri)
         val rawBytes = resolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw StegoEncodingException("Could not open selected input file.")
-        val prepared = StegoCrypto.compressIfSmaller(rawBytes)
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+        val isImage = (mimeType?.startsWith("image/") == true) ||
+            (bounds.outWidth > 0 && bounds.outHeight > 0)
+
+        val prepared = if (isImage) {
+            PreparedPayload(rawBytes, isCompressed = false)
+        } else {
+            StegoCrypto.compressIfSmaller(rawBytes)
+        }
+
         return SelectedFileInfo(
             uri = uri,
-            name = displayName,
+            originalName = displayName,
+            originalBytes = rawBytes,
             originalSizeBytes = rawBytes.size.toLong(),
+            originalPrepared = prepared,
+            isImage = isImage,
+            name = displayName,
             preparedPayload = prepared
         )
     }

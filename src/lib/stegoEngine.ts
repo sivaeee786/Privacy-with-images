@@ -421,3 +421,114 @@ export function loadHtmlImage(url: string): Promise<HTMLImageElement> {
     img.src = url;
   });
 }
+
+export function isImageFile(filename: string, mimeType?: string): boolean {
+  if (mimeType && mimeType.startsWith('image/')) return true;
+  const ext = filename.split('.').pop()?.toLowerCase() ?? '';
+  return ['jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'avif', 'heic', 'heif'].includes(ext);
+}
+
+export interface ShrunkImageResult {
+  filename: string;
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+  originalWidth: number;
+  originalHeight: number;
+  fitted: boolean;
+}
+
+function toJpgFilename(filename: string): string {
+  const dot = filename.lastIndexOf('.');
+  const base = dot > 0 ? filename.slice(0, dot) : filename;
+  return `${base}.jpg`;
+}
+
+/**
+ * Rescales and compresses an input image (similar to WhatsApp media optimization)
+ * so its encrypted StegoVault packet fits inside maxPacketBytes.
+ */
+export async function shrinkImageToFit(
+  rawBytes: Uint8Array,
+  originalFilename: string,
+  maxPacketBytes: number
+): Promise<ShrunkImageResult | null> {
+  const blob = new Blob([rawBytes.buffer as ArrayBuffer]);
+  const objectUrl = URL.createObjectURL(blob);
+
+  try {
+    const img = await loadHtmlImage(objectUrl);
+    const origW = img.naturalWidth;
+    const origH = img.naturalHeight;
+    if (origW <= 0 || origH <= 0) return null;
+
+    const jpgName = toJpgFilename(originalFilename);
+    const overhead = estimatePacketSizeBytes(jpgName, 0);
+    const targetPayloadBytes = maxPacketBytes - overhead;
+    if (targetPayloadBytes <= 512) return null;
+
+    const origMaxDim = Math.max(origW, origH);
+    const candidateDims = Array.from(
+      new Set(
+        [1600, 1280, 1024, 800, 640, 480, 320, 240]
+          .map((d) => Math.min(origMaxDim, d))
+          .filter((d) => d >= 120)
+      )
+    ).sort((a, b) => b - a);
+
+    const qualities = [0.82, 0.72, 0.6, 0.48, 0.36];
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    let bestAttempt: ShrunkImageResult | null = null;
+
+    for (const maxDim of candidateDims) {
+      const scale = Math.min(1, maxDim / origMaxDim);
+      const targetW = Math.max(1, Math.round(origW * scale));
+      const targetH = Math.max(1, Math.round(origH * scale));
+
+      canvas.width = targetW;
+      canvas.height = targetH;
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      // Fill white background in case source PNG had transparency
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, targetW, targetH);
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+
+      for (const quality of qualities) {
+        const jpegBlob = await new Promise<Blob | null>((resolve) =>
+          canvas.toBlob((b) => resolve(b), 'image/jpeg', quality)
+        );
+        if (!jpegBlob) continue;
+
+        const jpegBytes = new Uint8Array(await jpegBlob.arrayBuffer());
+        const attempt: ShrunkImageResult = {
+          filename: jpgName,
+          bytes: jpegBytes,
+          width: targetW,
+          height: targetH,
+          originalWidth: origW,
+          originalHeight: origH,
+          fitted: jpegBytes.byteLength <= targetPayloadBytes,
+        };
+
+        if (!bestAttempt || jpegBytes.byteLength < bestAttempt.bytes.byteLength) {
+          bestAttempt = attempt;
+        }
+
+        if (attempt.fitted) {
+          return attempt;
+        }
+      }
+    }
+
+    return bestAttempt;
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+

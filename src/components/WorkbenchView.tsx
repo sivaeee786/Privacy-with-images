@@ -20,8 +20,10 @@ import {
   EncodeMetrics,
   estimatePacketSizeBytes,
   extractAndDecryptFromPng,
+  isImageFile,
   loadHtmlImage,
   PreparedPayload,
+  shrinkImageToFit,
 } from '../lib/stegoEngine';
 import alpineCoverUrl from '../assets/images/cover_alpine_lake_1795927657840.jpg';
 import concreteCoverUrl from '../assets/images/cover_architectural_concrete_1795927657919.jpg';
@@ -34,10 +36,22 @@ interface CoverState {
   capacityBytes: number;
 }
 
+interface ImageResizeInfo {
+  originalWidth: number;
+  originalHeight: number;
+  width: number;
+  height: number;
+}
+
 interface InputFileState {
-  name: string;
+  originalName: string;
+  originalBytes: Uint8Array;
   originalSizeBytes: number;
+  originalPrepared: PreparedPayload;
+  isImage: boolean;
+  name: string;
   prepared: PreparedPayload;
+  resizeInfo: ImageResizeInfo | null;
 }
 
 const SAMPLE_COVERS = [
@@ -143,6 +157,7 @@ export function WorkbenchView() {
   const [decodeError, setDecodeError] = useState<string | null>(null);
   const [decodedResult, setDecodedResult] = useState<DecryptedPayload | null>(null);
 
+  const [isOptimizingImage, setIsOptimizingImage] = useState(false);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   const requiredPacketBytes = useMemo(() => {
@@ -151,11 +166,11 @@ export function WorkbenchView() {
   }, [inputFile]);
 
   const compressionSavedPct = useMemo(() => {
-    if (!inputFile || !inputFile.prepared.isCompressed || inputFile.originalSizeBytes === 0) return 0;
+    if (!inputFile || inputFile.originalSizeBytes === 0) return 0;
+    const effectiveSize = inputFile.prepared.bytes.byteLength;
+    if (effectiveSize >= inputFile.originalSizeBytes) return 0;
     return Math.round(
-      ((inputFile.originalSizeBytes - inputFile.prepared.bytes.byteLength) /
-        inputFile.originalSizeBytes) *
-        100
+      ((inputFile.originalSizeBytes - effectiveSize) / inputFile.originalSizeBytes) * 100
     );
   }, [inputFile]);
 
@@ -171,6 +186,7 @@ export function WorkbenchView() {
 
   const canEncode =
     !isEncoding &&
+    !isOptimizingImage &&
     inputFile !== null &&
     coverImage !== null &&
     encodeKey.length > 0 &&
@@ -178,17 +194,81 @@ export function WorkbenchView() {
 
   const canDecode = !isDecoding && stegoImage !== null && decodeKey.length > 0;
 
+  const fitInputToCoverCapacity = async (
+    candidate: InputFileState,
+    cover: CoverState | null
+  ): Promise<InputFileState> => {
+    if (!candidate.isImage || !cover) {
+      return {
+        ...candidate,
+        name: candidate.originalName,
+        prepared: candidate.originalPrepared,
+        resizeInfo: null,
+      };
+    }
+
+    const rawNeeded = estimatePacketSizeBytes(
+      candidate.originalName,
+      candidate.originalPrepared.bytes.byteLength
+    );
+    if (rawNeeded <= cover.capacityBytes) {
+      return {
+        ...candidate,
+        name: candidate.originalName,
+        prepared: candidate.originalPrepared,
+        resizeInfo: null,
+      };
+    }
+
+    setIsOptimizingImage(true);
+    try {
+      const shrunk = await shrinkImageToFit(
+        candidate.originalBytes,
+        candidate.originalName,
+        cover.capacityBytes
+      );
+      if (shrunk && shrunk.bytes.byteLength < candidate.originalPrepared.bytes.byteLength) {
+        return {
+          ...candidate,
+          name: shrunk.filename,
+          prepared: { bytes: shrunk.bytes, isCompressed: false },
+          resizeInfo: {
+            originalWidth: shrunk.originalWidth,
+            originalHeight: shrunk.originalHeight,
+            width: shrunk.width,
+            height: shrunk.height,
+          },
+        };
+      }
+      return candidate;
+    } finally {
+      setIsOptimizingImage(false);
+    }
+  };
+
   const processInputFile = async (file: File) => {
     setEncodeError(null);
     setEncodedResult(null);
     const buffer = await file.arrayBuffer();
     const rawBytes = new Uint8Array(buffer);
-    const prepared = await compressIfSmaller(rawBytes);
-    setInputFile({
-      name: file.name,
+    const imageFlag = isImageFile(file.name, file.type);
+    const prepared = imageFlag
+      ? { bytes: rawBytes, isCompressed: false }
+      : await compressIfSmaller(rawBytes);
+
+    const baseState: InputFileState = {
+      originalName: file.name,
+      originalBytes: rawBytes,
       originalSizeBytes: buffer.byteLength,
+      originalPrepared: prepared,
+      isImage: imageFlag,
+      name: file.name,
       prepared,
-    });
+      resizeInfo: null,
+    };
+
+    const fitted = await fitInputToCoverCapacity(baseState, coverImage);
+    setInputFile(fitted);
   };
 
   const handleInputFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -204,9 +284,14 @@ export function WorkbenchView() {
     setEncodeError(null);
     setEncodedResult(null);
     setInputFile({
-      name: 'private_note.txt',
+      originalName: 'private_note.txt',
+      originalBytes: rawBytes,
       originalSizeBytes: rawBytes.byteLength,
+      originalPrepared: prepared,
+      isImage: false,
+      name: 'private_note.txt',
       prepared,
+      resizeInfo: null,
     });
   };
 
@@ -215,13 +300,18 @@ export function WorkbenchView() {
     setEncodedResult(null);
     try {
       const img = await loadHtmlImage(url);
-      setCoverImage({
+      const nextCover: CoverState = {
         url,
         name,
         width: img.naturalWidth,
         height: img.naturalHeight,
         capacityBytes: calculateCapacityBytes(img.naturalWidth, img.naturalHeight),
-      });
+      };
+      setCoverImage(nextCover);
+      if (inputFile) {
+        const fitted = await fitInputToCoverCapacity(inputFile, nextCover);
+        setInputFile(fitted);
+      }
     } catch (err) {
       setEncodeError(err instanceof Error ? err.message : 'Unable to open that photo.');
     }
@@ -448,16 +538,30 @@ export function WorkbenchView() {
                 <input type="file" onChange={handleInputFileChange} className="sr-only" />
               </label>
 
+              {isOptimizingImage && (
+                <div className="flex items-center gap-2 text-xs text-[#0F4C5C]">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Resizing photo to fit inside the cover photo...</span>
+                </div>
+              )}
+
               {inputFile && (
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-slate-600 border-t border-slate-100">
-                  <span className="font-mono font-medium text-slate-900 truncate max-w-xs">
-                    {inputFile.name}
-                  </span>
-                  <span className="font-mono tabular-nums">
-                    {inputFile.prepared.isCompressed
-                      ? `${formatReadableSize(inputFile.originalSizeBytes)} → shrunk to ${formatReadableSize(inputFile.prepared.bytes.byteLength)} (${compressionSavedPct}% smaller)`
-                      : `Size: ${formatReadableSize(inputFile.originalSizeBytes)}`}
-                  </span>
+                <div className="space-y-1.5 pt-1 text-xs text-slate-600 border-t border-slate-100">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono font-medium text-slate-900 truncate max-w-xs">
+                      {inputFile.name}
+                    </span>
+                    <span className="font-mono tabular-nums">
+                      {inputFile.resizeInfo || inputFile.prepared.isCompressed
+                        ? `${formatReadableSize(inputFile.originalSizeBytes)} → ${formatReadableSize(inputFile.prepared.bytes.byteLength)} (${compressionSavedPct}% smaller)`
+                        : `Size: ${formatReadableSize(inputFile.originalSizeBytes)}`}
+                    </span>
+                  </div>
+                  {inputFile.resizeInfo && (
+                    <p className="text-[11px] text-emerald-700">
+                      Auto-resized from {inputFile.resizeInfo.originalWidth}×{inputFile.resizeInfo.originalHeight} to {inputFile.resizeInfo.width}×{inputFile.resizeInfo.height} so it fits cleanly inside your cover photo.
+                    </p>
+                  )}
                 </div>
               )}
             </section>
@@ -631,7 +735,7 @@ export function WorkbenchView() {
                   <dt className="text-slate-600">Size After Shrinking</dt>
                   <dd className="font-mono tabular-nums text-slate-900">
                     {inputFile
-                      ? inputFile.prepared.isCompressed
+                      ? inputFile.resizeInfo || inputFile.prepared.isCompressed
                         ? `${formatReadableSize(inputFile.prepared.bytes.byteLength)} (${compressionSavedPct}% saved)`
                         : `${formatReadableSize(inputFile.prepared.bytes.byteLength)}`
                       : '—'}
