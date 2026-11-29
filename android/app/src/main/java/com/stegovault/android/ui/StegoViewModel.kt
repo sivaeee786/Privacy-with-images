@@ -80,8 +80,11 @@ data class DecodedPreviewResult(
 
 data class StegoUiState(
     val selectedTab: Int = 0,
+    val inputMode: Int = 0,
+    val secretMessage: String = "",
     // Encode state
-    val inputFile: SelectedFileInfo? = null,
+    val pickedFile: SelectedFileInfo? = null,
+    val messageInput: SelectedFileInfo? = null,
     val coverImage: SelectedImageInfo? = null,
     val encodeKey: String = "",
     val isEncodeKeyVisible: Boolean = false,
@@ -95,6 +98,9 @@ data class StegoUiState(
     val statusMessage: String? = null,
     val errorMessage: String? = null
 ) {
+    val inputFile: SelectedFileInfo?
+        get() = if (inputMode == 0) pickedFile else messageInput
+
     val requiredPayloadBytes: Long?
         get() = inputFile?.let { StegoCrypto.estimatePacketSizeBytes(it.name, it.effectiveSizeBytes) }
 
@@ -127,6 +133,44 @@ class StegoViewModel : ViewModel() {
         _uiState.update { it.copy(selectedTab = index, errorMessage = null, statusMessage = null) }
     }
 
+    fun selectInputMode(mode: Int) {
+        _uiState.update { it.copy(inputMode = mode, errorMessage = null, statusMessage = null) }
+    }
+
+    fun updateSecretMessage(text: String) {
+        if (text.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    secretMessage = "",
+                    messageInput = null,
+                    errorMessage = null,
+                    statusMessage = null
+                )
+            }
+            return
+        }
+        val rawBytes = text.toByteArray(Charsets.UTF_8)
+        val prepared = StegoCrypto.compressIfSmaller(rawBytes)
+        val info = SelectedFileInfo(
+            uri = Uri.EMPTY,
+            originalName = "secret_message.txt",
+            originalBytes = rawBytes,
+            originalSizeBytes = rawBytes.size.toLong(),
+            originalPrepared = prepared,
+            isImage = false,
+            name = "secret_message.txt",
+            preparedPayload = prepared
+        )
+        _uiState.update {
+            it.copy(
+                secretMessage = text,
+                messageInput = info,
+                errorMessage = null,
+                statusMessage = null
+            )
+        }
+    }
+
     fun updateEncodeKey(value: String) {
         _uiState.update { it.copy(encodeKey = value, errorMessage = null) }
     }
@@ -152,7 +196,7 @@ class StegoViewModel : ViewModel() {
                     val base = loadAndCompressFileInfo(context.contentResolver, uri)
                     fitInputToCoverCapacity(base, currentCover)
                 }
-                _uiState.update { it.copy(inputFile = info, isProcessing = false) }
+                _uiState.update { it.copy(pickedFile = info, isProcessing = false) }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
@@ -168,7 +212,7 @@ class StegoViewModel : ViewModel() {
         viewModelScope.launch {
             _uiState.update { it.copy(isProcessing = true, errorMessage = null, statusMessage = null) }
             try {
-                val currentInput = _uiState.value.inputFile
+                val currentInput = _uiState.value.pickedFile
                 val (imageInfo, fittedInput) = withContext(Dispatchers.Default) {
                     val cover = loadImageInfo(context.contentResolver, uri)
                     val updatedInput = currentInput?.let { fitInputToCoverCapacity(it, cover) }
@@ -177,7 +221,7 @@ class StegoViewModel : ViewModel() {
                 _uiState.update {
                     it.copy(
                         coverImage = imageInfo,
-                        inputFile = fittedInput ?: it.inputFile,
+                        pickedFile = fittedInput ?: it.pickedFile,
                         isProcessing = false
                     )
                 }

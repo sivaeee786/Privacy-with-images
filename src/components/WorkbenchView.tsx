@@ -1,7 +1,10 @@
 import { ChangeEvent, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
+  Check,
   CheckCircle2,
+  Copy,
   Download,
   Eye,
   EyeOff,
@@ -11,6 +14,8 @@ import {
   Loader2,
   Lock,
   LockOpen,
+  MessageSquareText,
+  ShieldCheck,
 } from 'lucide-react';
 import {
   calculateCapacityBytes,
@@ -134,9 +139,13 @@ function detectMimeAndKind(filename: string, bytes: Uint8Array): {
 
 export function WorkbenchView() {
   const [activeTab, setActiveTab] = useState<'encode' | 'decode'>('encode');
+  const [inputMode, setInputMode] = useState<'file' | 'message'>('file');
+  const [secretMessage, setSecretMessage] = useState('');
+  const [copiedDecodedText, setCopiedDecodedText] = useState(false);
 
   // Hide file state
-  const [inputFile, setInputFile] = useState<InputFileState | null>(null);
+  const [pickedFile, setPickedFile] = useState<InputFileState | null>(null);
+  const [messagePayload, setMessagePayload] = useState<InputFileState | null>(null);
   const [coverImage, setCoverImage] = useState<CoverState | null>(null);
   const [encodeKey, setEncodeKey] = useState('');
   const [showEncodeKey, setShowEncodeKey] = useState(false);
@@ -159,6 +168,8 @@ export function WorkbenchView() {
 
   const [isOptimizingImage, setIsOptimizingImage] = useState(false);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+
+  const inputFile = inputMode === 'file' ? pickedFile : messagePayload;
 
   const requiredPacketBytes = useMemo(() => {
     if (!inputFile) return null;
@@ -268,7 +279,7 @@ export function WorkbenchView() {
     };
 
     const fitted = await fitInputToCoverCapacity(baseState, coverImage);
-    setInputFile(fitted);
+    setPickedFile(fitted);
   };
 
   const handleInputFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -277,22 +288,32 @@ export function WorkbenchView() {
     await processInputFile(file);
   };
 
-  const handleCreateQuickSecret = async () => {
-    const content = `Private note created on ${new Date().toLocaleString()}.\nOnly someone with your personal password can unlock and read this file.\n`;
-    const rawBytes = new TextEncoder().encode(content);
-    const prepared = await compressIfSmaller(rawBytes);
+  const handleSecretMessageChange = async (text: string) => {
+    setSecretMessage(text);
     setEncodeError(null);
     setEncodedResult(null);
-    setInputFile({
-      originalName: 'private_note.txt',
+    if (text.length === 0) {
+      setMessagePayload(null);
+      return;
+    }
+    const rawBytes = new TextEncoder().encode(text);
+    const prepared = await compressIfSmaller(rawBytes);
+    setMessagePayload({
+      originalName: 'secret_message.txt',
       originalBytes: rawBytes,
       originalSizeBytes: rawBytes.byteLength,
       originalPrepared: prepared,
       isImage: false,
-      name: 'private_note.txt',
+      name: 'secret_message.txt',
       prepared,
       resizeInfo: null,
     });
+  };
+
+  const handleCreateQuickSecret = async () => {
+    const content = `Private note created on ${new Date().toLocaleString()}.\nOnly someone with your personal password can unlock and read this message.\n`;
+    setInputMode('message');
+    await handleSecretMessageChange(content);
   };
 
   const loadCoverFromUrl = async (url: string, name: string) => {
@@ -308,9 +329,9 @@ export function WorkbenchView() {
         capacityBytes: calculateCapacityBytes(img.naturalWidth, img.naturalHeight),
       };
       setCoverImage(nextCover);
-      if (inputFile) {
-        const fitted = await fitInputToCoverCapacity(inputFile, nextCover);
-        setInputFile(fitted);
+      if (pickedFile) {
+        const fitted = await fitInputToCoverCapacity(pickedFile, nextCover);
+        setPickedFile(fitted);
       }
     } catch (err) {
       setEncodeError(err instanceof Error ? err.message : 'Unable to open that photo.');
@@ -463,7 +484,7 @@ export function WorkbenchView() {
             Hide or Extract Secret Files
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Lock any file inside an ordinary photo using your personal password. Everything runs privately on your device—nothing is ever uploaded.
+            Lock any file inside an ordinary photo using your personal password.
           </p>
         </div>
 
@@ -503,45 +524,125 @@ export function WorkbenchView() {
         </div>
       </div>
 
+      <div className="flex items-center gap-3.5 rounded-xl bg-gradient-to-r from-[#0F4C5C] via-[#135A6B] to-[#0B3A47] px-5 py-3.5 text-white shadow-sm">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-emerald-300/30 bg-emerald-400/15 text-emerald-300">
+          <ShieldCheck className="h-5 w-5" />
+        </div>
+        <p className="text-sm sm:text-base font-semibold tracking-tight leading-snug">
+          Everything runs privately on your device—
+          <span className="text-emerald-200">nothing is ever uploaded.</span>
+        </p>
+      </div>
+
       {activeTab === 'encode' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           <div className="lg:col-span-7 space-y-5">
-            {/* Step 1: Choose File */}
+            {/* Step 1: Choose File or Secret Message */}
             <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-base font-semibold text-slate-900">1. Choose a file to hide</h3>
+                  <h3 className="text-base font-semibold text-slate-900">
+                    1. Choose what to hide
+                  </h3>
                   <p className="text-xs text-slate-600">
-                    Pick any document, note, photo, or archive from your device.
+                    Upload any file or type a private message directly.
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCreateQuickSecret()}
-                  className="text-xs font-medium text-[#0F4C5C] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+
+                <div
+                  role="tablist"
+                  aria-label="What to hide"
+                  className="inline-flex items-center gap-1 rounded-lg bg-slate-100 p-1"
                 >
-                  Try a sample note
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={inputMode === 'file'}
+                    onClick={() => {
+                      setInputMode('file');
+                      setEncodeError(null);
+                      setEncodedResult(null);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      inputMode === 'file'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <FileUp className="h-3.5 w-3.5" />
+                    <span>File</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={inputMode === 'message'}
+                    onClick={() => {
+                      setInputMode('message');
+                      setEncodeError(null);
+                      setEncodedResult(null);
+                    }}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      inputMode === 'message'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <MessageSquareText className="h-3.5 w-3.5" />
+                    <span>Secret Message</span>
+                  </button>
+                </div>
               </div>
 
-              <label
-                onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => {
-                  e.preventDefault();
-                  const file = e.dataTransfer.files?.[0];
-                  if (file) void processInputFile(file);
-                }}
-                className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm font-medium text-slate-700 hover:border-[#0F4C5C] hover:bg-slate-100/70 transition-colors cursor-pointer"
-              >
-                <FileUp className="h-4 w-4 text-slate-500" />
-                <span>{inputFile ? 'Change file (or drag & drop)' : 'Choose or drag & drop any file'}</span>
-                <input type="file" onChange={handleInputFileChange} className="sr-only" />
-              </label>
+              {inputMode === 'file' ? (
+                <>
+                  <label
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const file = e.dataTransfer.files?.[0];
+                      if (file) void processInputFile(file);
+                    }}
+                    className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm font-medium text-slate-700 hover:border-[#0F4C5C] hover:bg-slate-100/70 transition-colors cursor-pointer"
+                  >
+                    <FileUp className="h-4 w-4 text-slate-500" />
+                    <span>
+                      {pickedFile ? 'Change file (or drag & drop)' : 'Choose or drag & drop any file'}
+                    </span>
+                    <input type="file" onChange={handleInputFileChange} className="sr-only" />
+                  </label>
 
-              {isOptimizingImage && (
-                <div className="flex items-center gap-2 text-xs text-[#0F4C5C]">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Resizing photo to fit inside the cover photo...</span>
+                  {isOptimizingImage && (
+                    <div className="flex items-center gap-2 text-xs text-[#0F4C5C]">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Resizing photo to fit inside the cover photo...</span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      htmlFor="secret-message-input"
+                      className="text-xs font-medium text-slate-700"
+                    >
+                      Your private message
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => void handleCreateQuickSecret()}
+                      className="text-xs font-medium text-[#0F4C5C] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      Insert sample message
+                    </button>
+                  </div>
+                  <textarea
+                    id="secret-message-input"
+                    rows={4}
+                    value={secretMessage}
+                    onChange={(e) => void handleSecretMessageChange(e.target.value)}
+                    placeholder="Write or paste the secret message you want to hide inside your photo..."
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0F4C5C] focus:outline-none focus:ring-2 focus:ring-[#0F4C5C]/20"
+                  />
                 </div>
               )}
 
@@ -549,7 +650,9 @@ export function WorkbenchView() {
                 <div className="space-y-1.5 pt-1 text-xs text-slate-600 border-t border-slate-100">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono font-medium text-slate-900 truncate max-w-xs">
-                      {inputFile.name}
+                      {inputMode === 'message'
+                        ? `Secret Message (${secretMessage.length.toLocaleString('en-US')} characters)`
+                        : inputFile.name}
                     </span>
                     <span className="font-mono tabular-nums">
                       {inputFile.resizeInfo || inputFile.prepared.isCompressed
@@ -756,7 +859,7 @@ export function WorkbenchView() {
               </dl>
             </section>
 
-            {encodedResult ? (
+            {encodedResult && (
               <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
                 <div className="flex items-center gap-2 text-emerald-700">
                   <CheckCircle2 className="h-4 w-4 shrink-0" />
@@ -815,14 +918,25 @@ export function WorkbenchView() {
                   </button>
                 </div>
               </section>
-            ) : (
-              <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-2">
-                <h3 className="text-sm font-semibold text-slate-900">Sharing Tip</h3>
-                <p className="text-xs leading-relaxed text-slate-600">
-                  Your image downloads automatically as a PNG file. When sending it to someone, always send it as an original file or document—messaging apps that shrink photos will erase the hidden file.
-                </p>
-              </section>
             )}
+
+            <section className="rounded-xl border border-amber-300 bg-amber-50 p-5 shadow-sm">
+              <div className="flex items-start gap-3.5">
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-amber-300 bg-amber-100 text-amber-700">
+                  <AlertTriangle className="h-4 w-4" />
+                </div>
+                <div className="space-y-1.5">
+                  <h3 className="text-sm font-semibold text-amber-950">Important Sharing Tip</h3>
+                  <p className="text-xs leading-relaxed text-amber-900">
+                    Your image downloads automatically as a PNG file. When sending it to someone,{' '}
+                    <span className="font-semibold underline decoration-amber-400 underline-offset-2">
+                      always send it as an original file or document
+                    </span>
+                    —messaging apps that shrink photos will erase the hidden file.
+                  </p>
+                </div>
+              </div>
+            </section>
           </aside>
         </div>
       ) : (
@@ -976,7 +1090,33 @@ export function WorkbenchView() {
 
                 {decodedPreview && (
                   <div className="space-y-2">
-                    <div className="text-xs font-medium text-slate-700">Preview</div>
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-medium text-slate-700">Preview</div>
+                      {decodedPreview.kind === 'text' && decodedPreview.textContent && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const fullText = new TextDecoder().decode(decodedResult.data);
+                            await navigator.clipboard.writeText(fullText);
+                            setCopiedDecodedText(true);
+                            setTimeout(() => setCopiedDecodedText(false), 1800);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors cursor-pointer"
+                        >
+                          {copiedDecodedText ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-emerald-600" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>Copy Text</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </div>
                     {decodedPreview.kind === 'image' && (
                       <div className="overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
                         <img

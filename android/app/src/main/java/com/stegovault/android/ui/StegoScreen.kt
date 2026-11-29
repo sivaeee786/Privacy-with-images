@@ -21,6 +21,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Lock
@@ -51,7 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -160,6 +164,8 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                 if (uiState.selectedTab == 0) {
                     EncodeTabContent(
                         uiState = uiState,
+                        onSelectInputMode = viewModel::selectInputMode,
+                        onSecretMessageChange = viewModel::updateSecretMessage,
                         onPickInputFile = { pickInputFileLauncher.launch(arrayOf("*/*")) },
                         onPickCoverImage = { pickCoverImageLauncher.launch(arrayOf("image/*")) },
                         onKeyChange = viewModel::updateEncodeKey,
@@ -190,13 +196,15 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
 @Composable
 private fun EncodeTabContent(
     uiState: StegoUiState,
+    onSelectInputMode: (Int) -> Unit,
+    onSecretMessageChange: (String) -> Unit,
     onPickInputFile: () -> Unit,
     onPickCoverImage: () -> Unit,
     onKeyChange: (String) -> Unit,
     onToggleKeyVisibility: () -> Unit,
     onEncodeAndSave: () -> Unit
 ) {
-    // 1. Input File Picker
+    // 1. Secret Input Picker (File or Message)
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
@@ -206,19 +214,77 @@ private fun EncodeTabContent(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "1. Secret Input File",
+                text = "1. Secret Input (File or Message)",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
 
-            OutlinedButton(
-                onClick = onPickInputFile,
-                enabled = !uiState.isProcessing,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Filled.AttachFile, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(if (uiState.inputFile == null) "Select Any File" else "Change Input File")
+                if (uiState.inputMode == 0) {
+                    Button(
+                        onClick = { onSelectInputMode(0) },
+                        enabled = !uiState.isProcessing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.AttachFile, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("File")
+                    }
+                    OutlinedButton(
+                        onClick = { onSelectInputMode(1) },
+                        enabled = !uiState.isProcessing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.EditNote, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Message")
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { onSelectInputMode(0) },
+                        enabled = !uiState.isProcessing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.AttachFile, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("File")
+                    }
+                    Button(
+                        onClick = { onSelectInputMode(1) },
+                        enabled = !uiState.isProcessing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.EditNote, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Message")
+                    }
+                }
+            }
+
+            if (uiState.inputMode == 0) {
+                OutlinedButton(
+                    onClick = onPickInputFile,
+                    enabled = !uiState.isProcessing,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.AttachFile, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text(if (uiState.pickedFile == null) "Select Any File" else "Change Input File")
+                }
+            } else {
+                OutlinedTextField(
+                    value = uiState.secretMessage,
+                    onValueChange = onSecretMessageChange,
+                    label = { Text("Secret Message") },
+                    placeholder = { Text("Type your private message...") },
+                    minLines = 3,
+                    maxLines = 6,
+                    enabled = !uiState.isProcessing,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
 
             uiState.inputFile?.let { file ->
@@ -359,6 +425,7 @@ private fun DecodeTabContent(
     onDecodePreview: () -> Unit,
     onSaveDecodedFile: () -> Unit
 ) {
+    val clipboardManager = LocalClipboardManager.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
@@ -477,6 +544,17 @@ private fun DecodeTabContent(
                             style = MaterialTheme.typography.bodySmall,
                             modifier = Modifier.padding(12.dp)
                         )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val fullText = String(preview.file.data, Charsets.UTF_8)
+                            clipboardManager.setText(AnnotatedString(fullText))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Copy Message Text")
                     }
                 }
 
