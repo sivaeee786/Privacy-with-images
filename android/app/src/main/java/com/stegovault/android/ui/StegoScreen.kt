@@ -1,6 +1,7 @@
 package com.stegovault.android.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -24,9 +25,10 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -73,15 +75,27 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    // SAF launchers — no legacy external storage permissions required
+    // SAF & Photo Picker launchers — no legacy external storage permissions required
     val pickInputFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         uri?.let { viewModel.onInputFileSelected(context, it) }
     }
 
+    val pickInputGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        uri?.let { viewModel.onInputFileSelected(context, it) }
+    }
+
     val pickCoverImageLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { viewModel.onCoverImageSelected(context, it) }
+    }
+
+    val pickCoverGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         uri?.let { viewModel.onCoverImageSelected(context, it) }
     }
@@ -94,6 +108,12 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
 
     val pickStegoPngLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let { viewModel.onStegoImageSelected(context, it) }
+    }
+
+    val pickStegoGalleryLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         uri?.let { viewModel.onStegoImageSelected(context, it) }
     }
@@ -167,7 +187,17 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                         onSelectInputMode = viewModel::selectInputMode,
                         onSecretMessageChange = viewModel::updateSecretMessage,
                         onPickInputFile = { pickInputFileLauncher.launch(arrayOf("*/*")) },
-                        onPickCoverImage = { pickCoverImageLauncher.launch(arrayOf("image/*")) },
+                        onPickInputFromGallery = {
+                            pickInputGalleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onPickCoverFromGallery = {
+                            pickCoverGalleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onPickCoverFromFiles = { pickCoverImageLauncher.launch(arrayOf("image/*")) },
                         onKeyChange = viewModel::updateEncodeKey,
                         onToggleKeyVisibility = viewModel::toggleEncodeKeyVisibility,
                         onEncodeAndSave = {
@@ -177,7 +207,12 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                 } else {
                     DecodeTabContent(
                         uiState = uiState,
-                        onPickStegoImage = { pickStegoPngLauncher.launch(arrayOf("image/png")) },
+                        onPickStegoFromGallery = {
+                            pickStegoGalleryLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        onPickStegoFromFiles = { pickStegoPngLauncher.launch(arrayOf("image/png")) },
                         onKeyChange = viewModel::updateDecodeKey,
                         onToggleKeyVisibility = viewModel::toggleDecodeKeyVisibility,
                         onDecodePreview = { viewModel.decodeForPreview(context) },
@@ -199,7 +234,9 @@ private fun EncodeTabContent(
     onSelectInputMode: (Int) -> Unit,
     onSecretMessageChange: (String) -> Unit,
     onPickInputFile: () -> Unit,
-    onPickCoverImage: () -> Unit,
+    onPickInputFromGallery: () -> Unit,
+    onPickCoverFromGallery: () -> Unit,
+    onPickCoverFromFiles: () -> Unit,
     onKeyChange: (String) -> Unit,
     onToggleKeyVisibility: () -> Unit,
     onEncodeAndSave: () -> Unit
@@ -265,14 +302,28 @@ private fun EncodeTabContent(
             }
 
             if (uiState.inputMode == 0) {
-                OutlinedButton(
-                    onClick = onPickInputFile,
-                    enabled = !uiState.isProcessing,
-                    modifier = Modifier.fillMaxWidth()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.AttachFile, contentDescription = null)
-                    Spacer(Modifier.width(8.dp))
-                    Text(if (uiState.pickedFile == null) "Select Any File" else "Change Input File")
+                    OutlinedButton(
+                        onClick = onPickInputFile,
+                        enabled = !uiState.isProcessing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Files", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onPickInputFromGallery,
+                        enabled = !uiState.isProcessing,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Gallery", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                 }
             } else {
                 OutlinedTextField(
@@ -340,14 +391,28 @@ private fun EncodeTabContent(
                 fontWeight = FontWeight.SemiBold
             )
 
-            OutlinedButton(
-                onClick = onPickCoverImage,
-                enabled = !uiState.isProcessing,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Filled.Image, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(if (uiState.coverImage == null) "Select Cover Image" else "Change Cover Image")
+                OutlinedButton(
+                    onClick = onPickCoverFromGallery,
+                    enabled = !uiState.isProcessing,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Gallery / Albums", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = onPickCoverFromFiles,
+                    enabled = !uiState.isProcessing,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Files", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
 
             uiState.coverImage?.let { image ->
@@ -419,7 +484,8 @@ private fun EncodeTabContent(
 @Composable
 private fun DecodeTabContent(
     uiState: StegoUiState,
-    onPickStegoImage: () -> Unit,
+    onPickStegoFromGallery: () -> Unit,
+    onPickStegoFromFiles: () -> Unit,
     onKeyChange: (String) -> Unit,
     onToggleKeyVisibility: () -> Unit,
     onDecodePreview: () -> Unit,
@@ -440,14 +506,28 @@ private fun DecodeTabContent(
                 fontWeight = FontWeight.SemiBold
             )
 
-            OutlinedButton(
-                onClick = onPickStegoImage,
-                enabled = !uiState.isProcessing,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(Icons.Filled.Image, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(if (uiState.stegoImage == null) "Select Stego PNG" else "Change Stego PNG")
+                OutlinedButton(
+                    onClick = onPickStegoFromGallery,
+                    enabled = !uiState.isProcessing,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Gallery / Albums", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                OutlinedButton(
+                    onClick = onPickStegoFromFiles,
+                    enabled = !uiState.isProcessing,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.FolderOpen, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Files", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
 
             uiState.stegoImage?.let { image ->
