@@ -1,11 +1,16 @@
 package com.stegovault.android.ui
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.stegovault.android.crypto.DecryptedFile
@@ -15,6 +20,8 @@ import com.stegovault.android.crypto.StegoCryptoException
 import com.stegovault.android.stego.LsbSteganography
 import com.stegovault.android.stego.StegoEncodingException
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Locale
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -99,7 +106,7 @@ data class StegoUiState(
     val errorMessage: String? = null
 ) {
     val inputFile: SelectedFileInfo?
-        get() = if (inputMode == 0) pickedFile else messageInput
+        get() = if (inputMode == 2) messageInput else pickedFile
 
     val requiredPayloadBytes: Long?
         get() = inputFile?.let { StegoCrypto.estimatePacketSizeBytes(it.name, it.effectiveSizeBytes) }
@@ -401,6 +408,78 @@ class StegoViewModel : ViewModel() {
                         isProcessing = false,
                         errorMessage = e.message ?: "Failed to save restored file."
                     )
+                }
+            }
+        }
+    }
+
+    fun openDecodedPreviewExternally(context: Context) {
+        val preview = _uiState.value.decodedPreview ?: return
+        val decrypted = preview.file
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(errorMessage = null) }
+            try {
+                val (uri, mimeType) = withContext(Dispatchers.IO) {
+                    val previewDir = File(context.cacheDir, "decoded_preview").apply {
+                        if (exists()) {
+                            listFiles()?.forEach { it.delete() }
+                        } else {
+                            mkdirs()
+                        }
+                    }
+
+                    val rawBase = decrypted.filename
+                        .substringAfterLast('/')
+                        .substringAfterLast('\\')
+                        .trim()
+                    val safeName = rawBase
+                        .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                        .trimStart('.')
+                        .ifBlank {
+                            if (preview.previewBitmap != null) "preview.png" else "decoded_file"
+                        }
+
+                    val tempFile = File(previewDir, safeName)
+                    tempFile.writeBytes(decrypted.data)
+
+                    val ext = safeName.substringAfterLast('.', "").lowercase(Locale.ROOT)
+                    val resolvedMime = if (ext.isNotEmpty()) {
+                        MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                    } else {
+                        null
+                    } ?: when {
+                        preview.previewBitmap != null -> "image/*"
+                        preview.previewText != null -> "text/plain"
+                        else -> "*/*"
+                    }
+
+                    val contentUri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        tempFile
+                    )
+                    contentUri to resolvedMime
+                }
+
+                val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, mimeType)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                val chooser = Intent.createChooser(viewIntent, "Open with").apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    if (context !is Activity) {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                }
+                context.startActivity(chooser)
+            } catch (_: ActivityNotFoundException) {
+                _uiState.update {
+                    it.copy(errorMessage = "No app found on this device to open ${decrypted.filename}.")
+                }
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(errorMessage = e.message ?: "Could not open temporary preview file.")
                 }
             }
         }

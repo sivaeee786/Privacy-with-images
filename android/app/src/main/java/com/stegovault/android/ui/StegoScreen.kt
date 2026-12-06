@@ -3,10 +3,14 @@ package com.stegovault.android.ui
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EditNote
@@ -28,10 +31,13 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -53,13 +59,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,13 +90,19 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
     val pickInputFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
-        uri?.let { viewModel.onInputFileSelected(context, it) }
+        uri?.let {
+            viewModel.selectInputMode(0)
+            viewModel.onInputFileSelected(context, it)
+        }
     }
 
     val pickInputGalleryLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        uri?.let { viewModel.onInputFileSelected(context, it) }
+        uri?.let {
+            viewModel.selectInputMode(1)
+            viewModel.onInputFileSelected(context, it)
+        }
     }
 
     val pickCoverImageLauncher = rememberLauncherForActivityResult(
@@ -167,6 +184,8 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                PrivacyBanner()
+
                 uiState.errorMessage?.let { error ->
                     StatusBanner(
                         message = error,
@@ -189,7 +208,7 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                         onPickInputFile = { pickInputFileLauncher.launch(arrayOf("*/*")) },
                         onPickInputFromGallery = {
                             pickInputGalleryLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                             )
                         },
                         onPickCoverFromGallery = {
@@ -216,6 +235,7 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                         onKeyChange = viewModel::updateDecodeKey,
                         onToggleKeyVisibility = viewModel::toggleDecodeKeyVisibility,
                         onDecodePreview = { viewModel.decodeForPreview(context) },
+                        onOpenDecodedExternally = { viewModel.openDecodedPreviewExternally(context) },
                         onSaveDecodedFile = {
                             uiState.decodedPreview?.file?.filename?.let { filename ->
                                 decodeSaveLauncher.launch(filename)
@@ -251,81 +271,90 @@ private fun EncodeTabContent(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "1. Secret Input (File or Message)",
+                text = "1. Secret Input",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
 
+            val compactPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                if (uiState.inputMode == 0) {
+                if (uiState.inputMode == 0 && uiState.pickedFile != null) {
                     Button(
-                        onClick = { onSelectInputMode(0) },
+                        onClick = onPickInputFile,
                         enabled = !uiState.isProcessing,
+                        contentPadding = compactPadding,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Filled.AttachFile, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("File")
-                    }
-                    OutlinedButton(
-                        onClick = { onSelectInputMode(1) },
-                        enabled = !uiState.isProcessing,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Filled.EditNote, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Message")
+                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("File", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
                     OutlinedButton(
-                        onClick = { onSelectInputMode(0) },
+                        onClick = onPickInputFile,
                         enabled = !uiState.isProcessing,
+                        contentPadding = compactPadding,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Filled.AttachFile, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("File")
+                        Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("File", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                }
+
+                if (uiState.inputMode == 1 && uiState.pickedFile != null) {
                     Button(
-                        onClick = { onSelectInputMode(1) },
+                        onClick = onPickInputFromGallery,
                         enabled = !uiState.isProcessing,
+                        contentPadding = compactPadding,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Icon(Icons.Filled.EditNote, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Message")
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Gallery", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = onPickInputFromGallery,
+                        enabled = !uiState.isProcessing,
+                        contentPadding = compactPadding,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Gallery", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                if (uiState.inputMode == 2) {
+                    Button(
+                        onClick = { onSelectInputMode(2) },
+                        enabled = !uiState.isProcessing,
+                        contentPadding = compactPadding,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Message", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { onSelectInputMode(2) },
+                        enabled = !uiState.isProcessing,
+                        contentPadding = compactPadding,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Message", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
 
-            if (uiState.inputMode == 0) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onPickInputFile,
-                        enabled = !uiState.isProcessing,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Filled.FolderOpen, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Files", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    OutlinedButton(
-                        onClick = onPickInputFromGallery,
-                        enabled = !uiState.isProcessing,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
-                        Spacer(Modifier.width(6.dp))
-                        Text("Gallery", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            } else {
+            if (uiState.inputMode == 2) {
                 OutlinedTextField(
                     value = uiState.secretMessage,
                     onValueChange = onSecretMessageChange,
@@ -479,6 +508,8 @@ private fun EncodeTabContent(
             Text("Encode & Save PNG")
         }
     }
+
+    SharingTipCard()
 }
 
 @Composable
@@ -489,6 +520,7 @@ private fun DecodeTabContent(
     onKeyChange: (String) -> Unit,
     onToggleKeyVisibility: () -> Unit,
     onDecodePreview: () -> Unit,
+    onOpenDecodedExternally: () -> Unit,
     onSaveDecodedFile: () -> Unit
 ) {
     val clipboardManager = LocalClipboardManager.current
@@ -605,12 +637,20 @@ private fun DecodeTabContent(
                 preview.previewBitmap?.let { bmp ->
                     Image(
                         bitmap = bmp.asImageBitmap(),
-                        contentDescription = "Extracted image preview",
+                        contentDescription = "Extracted image preview — tap to open in Gallery",
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(220.dp)
                             .clip(RoundedCornerShape(10.dp))
+                            .clickable(enabled = !uiState.isProcessing) {
+                                onOpenDecodedExternally()
+                            }
+                    )
+                    Text(
+                        text = "Tap photo to open in Gallery or another app (temporary file).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary
                     )
                 }
 
@@ -640,10 +680,20 @@ private fun DecodeTabContent(
 
                 if (preview.previewBitmap == null && preview.previewText == null) {
                     Text(
-                        text = "Binary file ready to save (${formatBytes(preview.file.data.size.toLong())}).",
+                        text = "File ready to open temporarily or save (${formatBytes(preview.file.data.size.toLong())}).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                OutlinedButton(
+                    onClick = onOpenDecodedExternally,
+                    enabled = !uiState.isProcessing,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Filled.OpenInNew, contentDescription = null)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open With... (Temp File)")
                 }
 
                 Button(
@@ -725,6 +775,102 @@ private fun StatusBanner(message: String, isError: Boolean) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = contentColor
             )
+        }
+    }
+}
+
+@Composable
+private fun PrivacyBanner() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F4C5C))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF34D399).copy(alpha = 0.18f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.VerifiedUser,
+                    contentDescription = null,
+                    tint = Color(0xFF6EE7B7),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Text(
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                        append("Everything runs privately on your device—")
+                    }
+                    withStyle(SpanStyle(color = Color(0xFFA7F3D0), fontWeight = FontWeight.SemiBold)) {
+                        append("nothing is ever uploaded.")
+                    }
+                },
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+    }
+}
+
+@Composable
+private fun SharingTipCard() {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, Color(0xFFFCD34D)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBEB))
+    ) {
+        Row(
+            modifier = Modifier.padding(14.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFFFEF3C7)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.WarningAmber,
+                    contentDescription = null,
+                    tint = Color(0xFFB45309),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Important Sharing Tip",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF451A03)
+                )
+                Text(
+                    text = buildAnnotatedString {
+                        append("Your image saves as a PNG file. When sending it to someone, ")
+                        withStyle(
+                            SpanStyle(
+                                fontWeight = FontWeight.SemiBold,
+                                textDecoration = TextDecoration.Underline
+                            )
+                        ) {
+                            append("always send it as an original file or document")
+                        }
+                        append("—messaging apps that shrink photos will erase the hidden data.")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color(0xFF78350F)
+                )
+            }
         }
     }
 }
