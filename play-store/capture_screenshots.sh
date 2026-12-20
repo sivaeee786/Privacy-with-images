@@ -110,14 +110,16 @@ share_shot() {
   adb shell input text "lake2026"
   adb shell input keyevent 111
   sleep 1
-  swipe_up
-  tap_text "Encode & Save PNG" || { dbg encode_button; return 1; }
+  local found=0
+  for i in 1 2 3 4; do swipe_up; tap_text "Encode & Save PNG" && { found=1; break; }; done
+  [ $found = 1 ] || { dbg encode_button; return 1; }
   sleep 4
   tap_any "SAVE" "Save" || { dbg save_dialog; return 1; }
   sleep 8
   tap_any "Done" "OK" || { dbg done_dialog; return 1; }
   sleep 2
-  swipe_up; swipe_up
+  for i in 1 2 3 4; do grep -q "Share your photo" /tmp/ui.xml 2>/dev/null && break; swipe_up; adb shell uiautomator dump /sdcard/ui.xml >/dev/null; adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null; done
+  swipe_up
   shot 04_share
 }
 share_shot || echo "share screenshot skipped (see debug_*.xml)"
