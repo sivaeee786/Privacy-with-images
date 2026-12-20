@@ -1,7 +1,7 @@
 # StegoVault – Google Play store listing
 
 ## App name (max 30 characters)
-StegoVault: Hide Files in Photos
+StegoVault
 
 ## Short description (max 80 characters)
 Encrypt any file with a password and hide it invisibly inside a photo.
@@ -35,7 +35,7 @@ Tools
 steganography, encryption, privacy, hide files, secure
 
 ## Contact details
-- Email: (required – your support email)
+- Email: sivaeee786@gmail.com
 - Website: https://sivaeee786.github.io/Privacy-with-images/
 - Privacy policy: https://sivaeee786.github.io/Privacy-with-images/privacy-policy.html
 

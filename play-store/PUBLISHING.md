@@ -53,7 +53,7 @@ Create app -> name "StegoVault", default language, App, Free. Then fill in "Set 
 
 | Section | Answer |
 |---|---|
-| Privacy policy | https://sivaeee786.github.io/Privacy-with-images/privacy-policy.html (fill in `CONTACT_EMAIL` in the page first) |
+| Privacy policy | https://sivaeee786.github.io/Privacy-with-images/privacy-policy.html |
 | App access | All functionality available without special access |
 | Ads | No ads |
 | Content rating | Questionnaire, category "Utility, Productivity, Communication or Other"; answer No to everything -> rated Everyone |
