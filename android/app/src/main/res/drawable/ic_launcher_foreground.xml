@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- StegoVault launcher foreground: a photo with a padlock (data hidden inside an image).
+     108dp canvas; everything stays inside the 66dp adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- photo frame -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3.5"
+        android:pathData="M31,33 L73,33 Q77,33 77,37 L77,66 Q77,70 73,70 L31,70 Q27,70 27,66 L27,37 Q27,33 31,33 Z" />
+    <!-- sun -->
+    <path
+        android:fillColor="#CDE7EF"
+        android:pathData="M42,44 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <!-- mountains -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M30,67 L44,51 L52,60 L59,53 L68,63 L68,67 Z" />
+    <!-- padlock shackle -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F4B942"
+        android:strokeWidth="3.5"
+        android:pathData="M67,67 L67,62 A6,6 0 0,1 79,62 L79,67" />
+    <!-- padlock body -->
+    <path
+        android:fillColor="#F4B942"
+        android:pathData="M63,66 L83,66 Q85,66 85,68 L85,80 Q85,82 83,82 L63,82 Q61,82 61,80 L61,68 Q61,66 63,66 Z" />
+    <!-- keyhole -->
+    <path
+        android:fillColor="#0F4C5C"
+        android:pathData="M73,71 m-2.2,0 a2.2,2.2 0 1,0 4.4,0 a2.2,2.2 0 1,0 -4.4,0 M72,72 L74,72 L74.6,77.5 L71.4,77.5 Z" />
+</vector>

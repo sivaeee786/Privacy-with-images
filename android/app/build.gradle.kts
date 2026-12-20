@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -6,13 +8,14 @@ plugins {
 
 android {
     namespace = "com.stegovault.android"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.stegovault.android"
         minSdk = 26
-        targetSdk = 34
-        versionCode = 1
+        targetSdk = 36
+        // Every Play upload needs a higher versionCode: CI passes the run number.
+        versionCode = System.getenv("STEGOVAULT_VERSION_CODE")?.toIntOrNull() ?: 1
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -21,8 +24,33 @@ android {
         }
     }
 
+    // Upload-key signing for Google Play. Values come from android/keystore.properties
+    // (local builds, never committed) or from environment variables (CI secrets).
+    val keystoreProps = Properties().apply {
+        val f = rootProject.file("keystore.properties")
+        if (f.exists()) f.inputStream().use { load(it) }
+    }
+    fun signingValue(key: String, env: String): String? =
+        keystoreProps.getProperty(key) ?: System.getenv(env)
+
+    val uploadStoreFile = signingValue("storeFile", "STEGOVAULT_KEYSTORE_FILE")
+
+    signingConfigs {
+        if (uploadStoreFile != null) {
+            create("upload") {
+                storeFile = rootProject.file(uploadStoreFile)
+                storePassword = signingValue("storePassword", "STEGOVAULT_KEYSTORE_PASSWORD")
+                keyAlias = signingValue("keyAlias", "STEGOVAULT_KEY_ALIAS")
+                keyPassword = signingValue("keyPassword", "STEGOVAULT_KEY_PASSWORD")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (uploadStoreFile != null) {
+                signingConfig = signingConfigs.getByName("upload")
+            }
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(

@@ -6,3 +6,10 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Android signing secrets (never commit)
+*.jks
+*.keystore
+android/keystore.properties
+android/.gradle/
+android/local.properties
