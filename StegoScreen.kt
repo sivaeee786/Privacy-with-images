@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -56,6 +57,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -180,6 +182,63 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
+            if (uiState.showEncodeDoneDialog) {
+                AlertDialog(
+                    onDismissRequest = viewModel::dismissEncodeDoneDialog,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = Color(0xFF0F766E)
+                        )
+                    },
+                    title = {
+                        Text(
+                            text = "Encoding Done",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = uiState.statusMessage
+                                    ?: "Your hidden image has been saved."
+                            )
+                            Text(
+                                text = "When sharing on WhatsApp, always send it as a file/document (or Safe ZIP) so it isn't shrunk.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                viewModel.dismissEncodeDoneDialog()
+                                viewModel.shareEncodedAsFile(
+                                    context = context,
+                                    preferWhatsApp = true,
+                                    wrapInZip = false
+                                )
+                            }
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Send,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share to WhatsApp")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = viewModel::dismissEncodeDoneDialog) {
+                            Text("Done")
+                        }
+                    }
+                )
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -196,11 +255,13 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                     )
                 }
 
-                uiState.statusMessage?.let { status ->
-                    StatusBanner(
-                        message = status,
-                        isError = false
-                    )
+                if (uiState.selectedTab != 0) {
+                    uiState.statusMessage?.let { status ->
+                        StatusBanner(
+                            message = status,
+                            isError = false
+                        )
+                    }
                 }
 
                 if (uiState.selectedTab == 0) {
@@ -545,6 +606,13 @@ private fun EncodeTabContent(
         }
     }
 
+    uiState.statusMessage?.let { status ->
+        StatusBanner(
+            message = status,
+            isError = false
+        )
+    }
+
     uiState.lastEncodedShareName?.let { shareName ->
         ShareEncodedCard(
             filename = shareName,
@@ -553,7 +621,11 @@ private fun EncodeTabContent(
             onShareWhatsAppZip = onShareWhatsAppZip,
             onShareOtherApps = onShareOtherApps
         )
-    }
+    } ?: Text(
+        text = "After saving, the saved message and Share to WhatsApp (as File) / Safe ZIP buttons will appear right below.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 
     SharingTipCard()
 }

@@ -102,6 +102,7 @@ data class StegoUiState(
     val isEncodeKeyVisible: Boolean = false,
     val lastEncodedShareFilePath: String? = null,
     val lastEncodedShareName: String? = null,
+    val showEncodeDoneDialog: Boolean = false,
     // Decode state
     val stegoImage: SelectedImageInfo? = null,
     val decodeKey: String = "",
@@ -407,7 +408,8 @@ class StegoViewModel : ViewModel() {
                     errorMessage = null,
                     statusMessage = null,
                     lastEncodedShareFilePath = null,
-                    lastEncodedShareName = null
+                    lastEncodedShareName = null,
+                    showEncodeDoneDialog = false
                 )
             }
             try {
@@ -468,6 +470,7 @@ class StegoViewModel : ViewModel() {
                         isProcessing = false,
                         lastEncodedShareFilePath = cachedFile.absolutePath,
                         lastEncodedShareName = cachedFile.name,
+                        showEncodeDoneDialog = true,
                         statusMessage = "Hidden ${fileInfo.name}$note ($packetSize bytes) inside PNG."
                     )
                 }
@@ -480,6 +483,10 @@ class StegoViewModel : ViewModel() {
                 }
             }
         }
+    }
+
+    fun dismissEncodeDoneDialog() {
+        _uiState.update { it.copy(showEncodeDoneDialog = false) }
     }
 
     fun shareEncodedAsFile(

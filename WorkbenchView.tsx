@@ -177,6 +177,7 @@ export function WorkbenchView() {
   const [isOptimizingImage, setIsOptimizingImage] = useState(false);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
   const [shareNote, setShareNote] = useState<string | null>(null);
+  const [showEncodeDoneModal, setShowEncodeDoneModal] = useState(false);
 
   useEffect(() => {
     setShareNote(null);
@@ -444,6 +445,7 @@ export function WorkbenchView() {
     if (!inputFile || !coverImage || !encodeKey) return;
     setIsEncoding(true);
     setEncodeError(null);
+    setShowEncodeDoneModal(false);
     try {
       const result = await embedPacketInImage(
         coverImage.url,
@@ -457,6 +459,7 @@ export function WorkbenchView() {
         ...result,
         suggestedFilename,
       });
+      setShowEncodeDoneModal(true);
 
       const downloadUrl = URL.createObjectURL(result.pngBlob);
       const a = document.createElement('a');
@@ -904,6 +907,43 @@ export function WorkbenchView() {
                   </>
                 )}
               </button>
+
+              {encodedResult && (
+                <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                  <div className="flex items-start gap-2.5 text-emerald-900">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                    <div className="text-xs leading-relaxed">
+                      <p className="font-semibold">Encoding Done — Saved {encodedResult.suggestedFilename}</p>
+                      <p className="text-emerald-800">
+                        Always send it as a file or document so WhatsApp doesn&apos;t shrink your photo.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleShareEncodedAsFile()}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F4C5C] px-3 py-2 text-xs font-medium text-white hover:bg-[#0B3A47] transition-colors cursor-pointer"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                      <span>Share to WhatsApp (as File)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadSafeZip()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-medium text-emerald-900 hover:bg-emerald-50 transition-colors cursor-pointer"
+                    >
+                      <FileArchive className="h-3.5 w-3.5" />
+                      <span>Safe ZIP</span>
+                    </button>
+                  </div>
+                  {shareNote && (
+                    <p className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-[11px] leading-relaxed text-teal-900">
+                      {shareNote}
+                    </p>
+                  )}
+                </div>
+              )}
             </section>
           </div>
 
@@ -1301,6 +1341,64 @@ export function WorkbenchView() {
               </section>
             )}
           </aside>
+        </div>
+      )}
+
+      {showEncodeDoneModal && encodedResult && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="encoding-done-title"
+          onClick={() => setShowEncodeDoneModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                <CheckCircle2 className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 id="encoding-done-title" className="text-base font-semibold text-slate-900">
+                  Encoding Done
+                </h3>
+                <p className="text-xs leading-relaxed text-slate-600">
+                  Saved <span className="font-mono text-slate-900">{encodedResult.suggestedFilename}</span>. When sending on WhatsApp, always share it as a file or document (or Safe ZIP) so it isn&apos;t compressed.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => void handleDownloadSafeZip()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <FileArchive className="h-3.5 w-3.5" />
+                <span>Safe ZIP</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowEncodeDoneModal(false);
+                  void handleShareEncodedAsFile();
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F4C5C] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#0B3A47] transition-colors cursor-pointer"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                <span>Share to WhatsApp</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowEncodeDoneModal(false)}
+                className="inline-flex items-center justify-center rounded-lg px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>
