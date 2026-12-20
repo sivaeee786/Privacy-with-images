@@ -8,6 +8,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileArchive,
   FileText,
   FileUp,
   Image as ImageIcon,
@@ -15,6 +16,7 @@ import {
   Lock,
   LockOpen,
   MessageSquareText,
+  Share2,
   ShieldCheck,
 } from 'lucide-react';
 import {
@@ -30,6 +32,12 @@ import {
   PreparedPayload,
   shrinkImageToFit,
 } from '../lib/stegoEngine';
+import {
+  buildZipBlob,
+  extractFirstPngFromZip,
+  isZipFile,
+  looksLikeZipHeader,
+} from '../lib/zipBuilder';
 import alpineCoverUrl from '../assets/images/cover_alpine_lake_1795927657840.jpg';
 import concreteCoverUrl from '../assets/images/cover_architectural_concrete_1795927657919.jpg';
 
@@ -168,6 +176,86 @@ export function WorkbenchView() {
 
   const [isOptimizingImage, setIsOptimizingImage] = useState(false);
   const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
+  const [shareNote, setShareNote] = useState<string | null>(null);
+  const [showEncodeDoneModal, setShowEncodeDoneModal] = useState(false);
+
+  useEffect(() => {
+    setShareNote(null);
+  }, [encodedResult]);
+
+  const triggerBlobDownload = (blob: Blob, filename: string) => {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const buildSafeZipForEncoded = async (): Promise<{ zipBlob: Blob; zipFilename: string } | null> => {
+    if (!encodedResult) return null;
+    const pngBytes = new Uint8Array(await encodedResult.pngBlob.arrayBuffer());
+    const baseName = encodedResult.suggestedFilename.replace(/\.[^.]+$/, '') || 'stego_image';
+    const zipFilename = `${baseName}.zip`;
+    const zipBlob = buildZipBlob([{ path: encodedResult.suggestedFilename, content: pngBytes }]);
+    return { zipBlob, zipFilename };
+  };
+
+  const handleShareEncodedAsFile = async () => {
+    if (!encodedResult) return;
+    setShareNote(null);
+
+    try {
+      const zipped = await buildSafeZipForEncoded();
+      if (zipped && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        const zipFile = new File([zipped.zipBlob], zipped.zipFilename, {
+          type: 'application/zip',
+        });
+        if (navigator.canShare?.({ files: [zipFile] })) {
+          await navigator.share({
+            files: [zipFile],
+            title: zipped.zipFilename,
+          });
+          return;
+        }
+
+        const rawFile = new File([encodedResult.pngBlob], encodedResult.suggestedFilename, {
+          type: 'application/octet-stream',
+        });
+        if (navigator.canShare?.({ files: [rawFile] })) {
+          await navigator.share({
+            files: [rawFile],
+            title: encodedResult.suggestedFilename,
+          });
+          return;
+        }
+      }
+
+      if (zipped) {
+        triggerBlobDownload(zipped.zipBlob, zipped.zipFilename);
+        setShareNote(
+          `Downloaded ${zipped.zipFilename}. In WhatsApp, attach it using the paperclip icon and choose Document so it is never compressed.`
+        );
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+      setShareNote('Could not open the share menu. Try downloading the Safe ZIP instead.');
+    }
+  };
+
+  const handleDownloadSafeZip = async () => {
+    setShareNote(null);
+    const zipped = await buildSafeZipForEncoded();
+    if (!zipped) return;
+    triggerBlobDownload(zipped.zipBlob, zipped.zipFilename);
+    setShareNote(
+      `Saved ${zipped.zipFilename}. Attach it in WhatsApp as a Document to keep every hidden detail intact.`
+    );
+  };
 
   const inputFile = inputMode === 'file' ? pickedFile : messagePayload;
 
@@ -357,6 +445,7 @@ export function WorkbenchView() {
     if (!inputFile || !coverImage || !encodeKey) return;
     setIsEncoding(true);
     setEncodeError(null);
+    setShowEncodeDoneModal(false);
     try {
       const result = await embedPacketInImage(
         coverImage.url,
@@ -370,6 +459,7 @@ export function WorkbenchView() {
         ...result,
         suggestedFilename,
       });
+      setShowEncodeDoneModal(true);
 
       const downloadUrl = URL.createObjectURL(result.pngBlob);
       const a = document.createElement('a');
@@ -389,18 +479,30 @@ export function WorkbenchView() {
   const processStegoFile = async (file: File) => {
     setDecodeError(null);
     setDecodedResult(null);
-    const objectUrl = URL.createObjectURL(file);
     try {
+      let imageBlob: Blob = file;
+      let displayName = file.name;
+
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      if (isZipFile(file) || looksLikeZipHeader(bytes)) {
+        const extracted = await extractFirstPngFromZip(bytes);
+        imageBlob = new Blob([extracted.bytes.slice().buffer as ArrayBuffer], {
+          type: 'image/png',
+        });
+        displayName = extracted.filename;
+      }
+
+      const objectUrl = URL.createObjectURL(imageBlob);
       const img = await loadHtmlImage(objectUrl);
       setStegoImage({
         url: objectUrl,
-        name: file.name,
+        name: displayName,
         width: img.naturalWidth,
         height: img.naturalHeight,
         capacityBytes: calculateCapacityBytes(img.naturalWidth, img.naturalHeight),
       });
     } catch (err) {
-      setDecodeError(err instanceof Error ? err.message : 'Unable to open that image.');
+      setDecodeError(err instanceof Error ? err.message : 'Unable to open that PNG or ZIP file.');
     }
   };
 
@@ -805,6 +907,43 @@ export function WorkbenchView() {
                   </>
                 )}
               </button>
+
+              {encodedResult && (
+                <div className="space-y-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4">
+                  <div className="flex items-start gap-2.5 text-emerald-900">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 mt-0.5" />
+                    <div className="text-xs leading-relaxed">
+                      <p className="font-semibold">Encoding Done — Saved {encodedResult.suggestedFilename}</p>
+                      <p className="text-emerald-800">
+                        Always send it as a file or document so WhatsApp doesn&apos;t shrink your photo.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleShareEncodedAsFile()}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F4C5C] px-3 py-2 text-xs font-medium text-white hover:bg-[#0B3A47] transition-colors cursor-pointer"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                      <span>Share to WhatsApp (as File)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadSafeZip()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-2 text-xs font-medium text-emerald-900 hover:bg-emerald-50 transition-colors cursor-pointer"
+                    >
+                      <FileArchive className="h-3.5 w-3.5" />
+                      <span>Safe ZIP</span>
+                    </button>
+                  </div>
+                  {shareNote && (
+                    <p className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-[11px] leading-relaxed text-teal-900">
+                      {shareNote}
+                    </p>
+                  )}
+                </div>
+              )}
             </section>
           </div>
 
@@ -891,16 +1030,7 @@ export function WorkbenchView() {
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      const url = URL.createObjectURL(encodedResult.pngBlob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = encodedResult.suggestedFilename;
-                      document.body.appendChild(a);
-                      a.click();
-                      a.remove();
-                      setTimeout(() => URL.revokeObjectURL(url), 1000);
-                    }}
+                    onClick={() => triggerBlobDownload(encodedResult.pngBlob, encodedResult.suggestedFilename)}
                     className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F4C5C] px-3 py-2 text-xs font-medium text-white hover:bg-[#0B3A47] transition-colors cursor-pointer"
                   >
                     <Download className="h-3.5 w-3.5" />
@@ -916,6 +1046,35 @@ export function WorkbenchView() {
                   >
                     Test Extracting It
                   </button>
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void handleShareEncodedAsFile()}
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-900 hover:bg-emerald-100 transition-colors cursor-pointer"
+                    >
+                      <Share2 className="h-3.5 w-3.5" />
+                      <span>Share as File (WhatsApp)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadSafeZip()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+                    >
+                      <FileArchive className="h-3.5 w-3.5" />
+                      <span>Safe ZIP</span>
+                    </button>
+                  </div>
+                  <p className="text-[11px] leading-relaxed text-slate-600">
+                    Shares as a file so WhatsApp and other apps won&apos;t shrink your photo.
+                  </p>
+                  {shareNote && (
+                    <p className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-[11px] leading-relaxed text-teal-900">
+                      {shareNote}
+                    </p>
+                  )}
                 </div>
               </section>
             )}
@@ -946,10 +1105,10 @@ export function WorkbenchView() {
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <h3 className="text-base font-semibold text-slate-900">
-                    1. Choose an image with a hidden file
+                    1. Choose an image or Safe ZIP
                   </h3>
                   <p className="text-xs text-slate-600">
-                    Select the PNG image you saved earlier.
+                    Select the PNG image you saved, or the Safe ZIP received on WhatsApp.
                   </p>
                 </div>
                 {encodedResult && (
@@ -973,10 +1132,14 @@ export function WorkbenchView() {
                 className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-4 text-sm font-medium text-slate-700 hover:border-[#0F4C5C] hover:bg-slate-100/70 transition-colors cursor-pointer"
               >
                 <ImageIcon className="h-4 w-4 text-slate-500" />
-                <span>{stegoImage ? 'Change image (or drag & drop)' : 'Choose or drag & drop PNG image'}</span>
+                <span>
+                  {stegoImage
+                    ? 'Change PNG or ZIP (or drag & drop)'
+                    : 'Choose or drag & drop PNG or ZIP'}
+                </span>
                 <input
                   type="file"
-                  accept="image/png"
+                  accept="image/png,.zip,application/zip,application/x-zip-compressed"
                   onChange={handleStegoFileChange}
                   className="sr-only"
                 />
@@ -1178,6 +1341,64 @@ export function WorkbenchView() {
               </section>
             )}
           </aside>
+        </div>
+      )}
+
+      {showEncodeDoneModal && encodedResult && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="encoding-done-title"
+          onClick={() => setShowEncodeDoneModal(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
+                <CheckCircle2 className="h-5 w-5" />
+              </div>
+              <div className="space-y-1">
+                <h3 id="encoding-done-title" className="text-base font-semibold text-slate-900">
+                  Encoding Done
+                </h3>
+                <p className="text-xs leading-relaxed text-slate-600">
+                  Saved <span className="font-mono text-slate-900">{encodedResult.suggestedFilename}</span>. When sending on WhatsApp, always share it as a file or document (or Safe ZIP) so it isn&apos;t compressed.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => void handleDownloadSafeZip()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50 transition-colors cursor-pointer"
+              >
+                <FileArchive className="h-3.5 w-3.5" />
+                <span>Safe ZIP</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowEncodeDoneModal(false);
+                  void handleShareEncodedAsFile();
+                }}
+                className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#0F4C5C] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#0B3A47] transition-colors cursor-pointer"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                <span>Share to WhatsApp</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowEncodeDoneModal(false)}
+                className="inline-flex items-center justify-center rounded-lg px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

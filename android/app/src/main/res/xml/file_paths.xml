@@ -3,4 +3,7 @@
     <cache-path
         name="decoded_preview"
         path="decoded_preview/" />
+    <cache-path
+        name="encoded_share"
+        path="encoded_share/" />
 </paths>

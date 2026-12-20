@@ -24,20 +24,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -53,6 +57,7 @@ import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -141,14 +146,91 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
         uri?.let { viewModel.writeDecodedFile(context, it) }
     }
 
+    if (uiState.showEncodeDoneDialog) {
+        AlertDialog(
+            onDismissRequest = viewModel::dismissEncodeDoneDialog,
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = Color(0xFF0F766E)
+                )
+            },
+            title = {
+                Text(
+                    text = "Encoding Done",
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = uiState.statusMessage
+                            ?: "Your hidden image has been saved."
+                    )
+                    Text(
+                        text = "When sharing on WhatsApp, always send it as a file/document (or Safe ZIP) so it isn't shrunk.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                if (uiState.lastEncodedShareName != null) {
+                    Button(
+                        onClick = {
+                            viewModel.dismissEncodeDoneDialog()
+                            viewModel.shareEncodedAsFile(
+                                context = context,
+                                preferWhatsApp = true,
+                                wrapInZip = false
+                            )
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share to WhatsApp")
+                    }
+                } else {
+                    Button(onClick = viewModel::dismissEncodeDoneDialog) {
+                        Text("OK")
+                    }
+                }
+            },
+            dismissButton = if (uiState.lastEncodedShareName != null) {
+                {
+                    TextButton(onClick = viewModel::dismissEncodeDoneDialog) {
+                        Text("Done")
+                    }
+                }
+            } else {
+                null
+            }
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
                 title = {
-                    Text(
-                        text = "StegoVault",
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "StegoVault",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "v1.1",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             )
         }
@@ -193,11 +275,13 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                     )
                 }
 
-                uiState.statusMessage?.let { status ->
-                    StatusBanner(
-                        message = status,
-                        isError = false
-                    )
+                if (uiState.selectedTab != 0) {
+                    uiState.statusMessage?.let { status ->
+                        StatusBanner(
+                            message = status,
+                            isError = false
+                        )
+                    }
                 }
 
                 if (uiState.selectedTab == 0) {
@@ -221,6 +305,27 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                         onToggleKeyVisibility = viewModel::toggleEncodeKeyVisibility,
                         onEncodeAndSave = {
                             encodeSaveLauncher.launch(viewModel.suggestedStegoFilename())
+                        },
+                        onShareWhatsAppFile = {
+                            viewModel.shareEncodedAsFile(
+                                context = context,
+                                preferWhatsApp = true,
+                                wrapInZip = false
+                            )
+                        },
+                        onShareWhatsAppZip = {
+                            viewModel.shareEncodedAsFile(
+                                context = context,
+                                preferWhatsApp = true,
+                                wrapInZip = true
+                            )
+                        },
+                        onShareOtherApps = {
+                            viewModel.shareEncodedAsFile(
+                                context = context,
+                                preferWhatsApp = false,
+                                wrapInZip = false
+                            )
                         }
                     )
                 } else {
@@ -231,7 +336,16 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
-                        onPickStegoFromFiles = { pickStegoPngLauncher.launch(arrayOf("image/png")) },
+                        onPickStegoFromFiles = {
+                            pickStegoPngLauncher.launch(
+                                arrayOf(
+                                    "image/png",
+                                    "application/zip",
+                                    "application/x-zip-compressed",
+                                    "application/octet-stream"
+                                )
+                            )
+                        },
                         onKeyChange = viewModel::updateDecodeKey,
                         onToggleKeyVisibility = viewModel::toggleDecodeKeyVisibility,
                         onDecodePreview = { viewModel.decodeForPreview(context) },
@@ -259,7 +373,10 @@ private fun EncodeTabContent(
     onPickCoverFromFiles: () -> Unit,
     onKeyChange: (String) -> Unit,
     onToggleKeyVisibility: () -> Unit,
-    onEncodeAndSave: () -> Unit
+    onEncodeAndSave: () -> Unit,
+    onShareWhatsAppFile: () -> Unit,
+    onShareWhatsAppZip: () -> Unit,
+    onShareOtherApps: () -> Unit
 ) {
     // 1. Secret Input Picker (File or Message)
     Card(
@@ -509,6 +626,37 @@ private fun EncodeTabContent(
         }
     }
 
+    uiState.errorMessage?.let { error ->
+        StatusBanner(
+            message = error,
+            isError = true
+        )
+    }
+
+    uiState.statusMessage?.let { status ->
+        StatusBanner(
+            message = status,
+            isError = false
+        )
+    }
+
+    val shareName = uiState.lastEncodedShareName
+    if (shareName != null) {
+        ShareEncodedCard(
+            filename = shareName,
+            enabled = !uiState.isProcessing,
+            onShareWhatsAppFile = onShareWhatsAppFile,
+            onShareWhatsAppZip = onShareWhatsAppZip,
+            onShareOtherApps = onShareOtherApps
+        )
+    } else {
+        Text(
+            text = "After saving, the saved message and Share to WhatsApp (as File) / Safe ZIP buttons will appear right below.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
     SharingTipCard()
 }
 
@@ -533,7 +681,7 @@ private fun DecodeTabContent(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "1. Stego PNG Image",
+                text = "1. Stego PNG or Safe ZIP",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
@@ -558,7 +706,7 @@ private fun DecodeTabContent(
                 ) {
                     Icon(Icons.Filled.FolderOpen, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Files", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("PNG / ZIP", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
@@ -871,6 +1019,108 @@ private fun SharingTipCard() {
                     color = Color(0xFF78350F)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ShareEncodedCard(
+    filename: String,
+    enabled: Boolean,
+    onShareWhatsAppFile: () -> Unit,
+    onShareWhatsAppZip: () -> Unit,
+    onShareOtherApps: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, Color(0xFF99F6E4)),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFFF0FDFA))
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Share,
+                    contentDescription = null,
+                    tint = Color(0xFF0F4C5C),
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = "Share Hidden Image",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF0F4C5C)
+                )
+            }
+
+            Text(
+                text = "Ready: $filename. Sends as a file/document so WhatsApp and other apps won't shrink your photo.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF134E4A),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Button(
+                onClick = onShareWhatsAppFile,
+                enabled = enabled,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Send,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(8.dp))
+                Text("Share to WhatsApp (as File)")
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onShareWhatsAppZip,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.FolderZip,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Safe ZIP", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+
+                OutlinedButton(
+                    onClick = onShareOtherApps,
+                    enabled = enabled,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Share,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("More Apps", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+
+            Text(
+                text = "If WhatsApp still previews it as a photo, use Safe ZIP to guarantee it sends as a document.",
+                style = MaterialTheme.typography.bodySmall,
+                color = Color(0xFF0F766E)
+            )
         }
     }
 }

@@ -7,6 +7,11 @@
         permissions are required on Android 8.0+ (minSdk 26) or Android 14 (targetSdk 34).
     -->
 
+    <queries>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
