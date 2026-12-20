@@ -535,7 +535,7 @@ private fun EncodeTabContent(
                 ) {
                     Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Gallery / Albums", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Gallery", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 FilledTonalButton(
                     onClick = onPickCoverFromFiles,
@@ -583,6 +583,7 @@ private fun EncodeTabContent(
     // 3. Personal Key
     PasswordKeyField(
         label = "Personal key",
+        subtitle = "You'll need it again to unlock",
         value = uiState.encodeKey,
         isVisible = uiState.isEncodeKeyVisible,
         enabled = !uiState.isProcessing,
@@ -685,7 +686,7 @@ private fun DecodeTabContent(
                 ) {
                     Icon(Icons.Filled.PhotoLibrary, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("Gallery / Albums", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Gallery", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 FilledTonalButton(
                     onClick = onPickStegoFromFiles,
@@ -720,6 +721,7 @@ private fun DecodeTabContent(
 
     PasswordKeyField(
         label = "Personal key",
+        subtitle = "The key it was locked with",
         value = uiState.decodeKey,
         isVisible = uiState.isDecodeKeyVisible,
         enabled = !uiState.isProcessing,
@@ -853,6 +855,7 @@ private fun DecodeTabContent(
 @Composable
 private fun PasswordKeyField(
     label: String,
+    subtitle: String,
     value: String,
     isVisible: Boolean,
     enabled: Boolean,
@@ -872,7 +875,7 @@ private fun PasswordKeyField(
                 icon = Icons.Filled.Key,
                 accent = StepAccents.Green,
                 title = "Secret key",
-                subtitle = "Needed again to unlock it"
+                subtitle = subtitle
             )
             OutlinedTextField(
                 value = value,
