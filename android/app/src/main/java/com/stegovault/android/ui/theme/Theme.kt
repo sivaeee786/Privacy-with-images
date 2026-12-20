@@ -1,71 +1,88 @@
 package com.stegovault.android.ui.theme
 
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+
+// "Soft steps" design: soft violet, rounded white cards, coloured icon circles.
+
+/** Accent colours for the step icon circles. */
+object StepAccents {
+    val Violet = Color(0xFF534AB7)
+    val Coral = Color(0xFFD85A30)
+    val Green = Color(0xFF0F6E56)
+    val Teal = Color(0xFF1D7FA0)
+}
 
 private val LightColors = lightColorScheme(
-    primary = Color(0xFF0F4C5C),
+    primary = Color(0xFF534AB7),
     onPrimary = Color(0xFFFFFFFF),
-    primaryContainer = Color(0xFFCDE7EF),
-    onPrimaryContainer = Color(0xFF052028),
-    secondary = Color(0xFF4B6269),
+    primaryContainer = Color(0xFFE4E1FB),
+    onPrimaryContainer = Color(0xFF26215C),
+    secondary = Color(0xFF7F77DD),
     onSecondary = Color(0xFFFFFFFF),
-    secondaryContainer = Color(0xFFCEE6EF),
-    onSecondaryContainer = Color(0xFF071E25),
-    background = Color(0xFFF6F8F9),
-    onBackground = Color(0xFF171C1E),
+    secondaryContainer = Color(0xFFEEEDFE),
+    onSecondaryContainer = Color(0xFF3C3489),
+    background = Color(0xFFF7F5FF),
+    onBackground = Color(0xFF1C1A2E),
     surface = Color(0xFFFFFFFF),
-    onSurface = Color(0xFF171C1E),
-    surfaceVariant = Color(0xFFDBE4E7),
-    onSurfaceVariant = Color(0xFF3F484B),
+    onSurface = Color(0xFF1C1A2E),
+    surfaceVariant = Color(0xFFECE9F7),
+    onSurfaceVariant = Color(0xFF5B5778),
+    outline = Color(0xFFC9C4E6),
+    outlineVariant = Color(0xFFE2DEF3),
     error = Color(0xFFBA1A1A),
-    onError = Color(0xFFFFFFFF)
+    onError = Color(0xFFFFFFFF),
+    errorContainer = Color(0xFFFDE7E7),
+    onErrorContainer = Color(0xFF5C1111)
 )
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF88CFE0),
-    onPrimary = Color(0xFF003642),
-    primaryContainer = Color(0xFF004E5F),
-    onPrimaryContainer = Color(0xFFB3EBF9),
-    secondary = Color(0xFFB3CAD2),
-    onSecondary = Color(0xFF1E333A),
-    secondaryContainer = Color(0xFF344A51),
-    onSecondaryContainer = Color(0xFFCEE6EF),
-    background = Color(0xFF0F1416),
-    onBackground = Color(0xFFDFE3E5),
-    surface = Color(0xFF171C1E),
-    onSurface = Color(0xFFDFE3E5),
-    surfaceVariant = Color(0xFF3F484B),
-    onSurfaceVariant = Color(0xFFBFC8CB),
+    primary = Color(0xFFC3BDF7),
+    onPrimary = Color(0xFF26215C),
+    primaryContainer = Color(0xFF3C3489),
+    onPrimaryContainer = Color(0xFFEEEDFE),
+    secondary = Color(0xFFAFA9EC),
+    onSecondary = Color(0xFF26215C),
+    secondaryContainer = Color(0xFF332E5E),
+    onSecondaryContainer = Color(0xFFDAD6FA),
+    background = Color(0xFF13111F),
+    onBackground = Color(0xFFE7E4F5),
+    surface = Color(0xFF1D1A2E),
+    onSurface = Color(0xFFE7E4F5),
+    surfaceVariant = Color(0xFF2A2742),
+    onSurfaceVariant = Color(0xFFC6C2DE),
+    outline = Color(0xFF4A4670),
+    outlineVariant = Color(0xFF353152),
     error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005)
+    onError = Color(0xFF690005),
+    errorContainer = Color(0xFF5C1111),
+    onErrorContainer = Color(0xFFFFDAD6)
+)
+
+private val SoftShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
 fun StegoVaultTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    dynamicColor: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-        darkTheme -> DarkColors
-        else -> LightColors
-    }
-
+    // Wallpaper-based dynamic colour is off on purpose: the app keeps its own look.
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = if (darkTheme) DarkColors else LightColors,
+        shapes = SoftShapes,
         content = content
     )
 }

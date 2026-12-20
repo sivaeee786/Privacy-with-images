@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -27,6 +29,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
@@ -50,24 +56,23 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import com.stegovault.android.ui.theme.StepAccents
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -212,46 +217,38 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
     }
 
     Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text(
-                            text = "StegoVault",
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = "v1.1",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            )
-        }
+        containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            PrimaryTabRow(selectedTabIndex = uiState.selectedTab) {
-                Tab(
+            AppHeader(isEncode = uiState.selectedTab == 0)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                PillTab(
+                    label = "Encode",
+                    icon = Icons.Filled.Lock,
                     selected = uiState.selectedTab == 0,
                     onClick = { viewModel.selectTab(0) },
-                    text = { Text("Encode") },
-                    icon = { Icon(Icons.Filled.Lock, contentDescription = null) }
+                    modifier = Modifier.weight(1f)
                 )
-                Tab(
+                PillTab(
+                    label = "Decode",
+                    icon = Icons.Filled.LockOpen,
                     selected = uiState.selectedTab == 1,
                     onClick = { viewModel.selectTab(1) },
-                    text = { Text("Decode") },
-                    icon = { Icon(Icons.Filled.LockOpen, contentDescription = null) }
+                    modifier = Modifier.weight(1f)
                 )
             }
+
+            Spacer(Modifier.height(8.dp))
 
             if (uiState.isProcessing) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -367,16 +364,18 @@ private fun EncodeTabContent(
     // 1. Secret Input Picker (File or Message)
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "1. Secret Input",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
+            StepHeader(
+                icon = Icons.Filled.Description,
+                accent = StepAccents.Violet,
+                title = "What to hide",
+                subtitle = "A file, a photo or a message"
             )
 
             val compactPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp)
@@ -396,7 +395,7 @@ private fun EncodeTabContent(
                         Text("File", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onPickInputFile,
                         enabled = !uiState.isProcessing,
                         contentPadding = compactPadding,
@@ -420,7 +419,7 @@ private fun EncodeTabContent(
                         Text("Gallery", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onPickInputFromGallery,
                         enabled = !uiState.isProcessing,
                         contentPadding = compactPadding,
@@ -444,7 +443,7 @@ private fun EncodeTabContent(
                         Text("Message", maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 } else {
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = { onSelectInputMode(2) },
                         enabled = !uiState.isProcessing,
                         contentPadding = compactPadding,
@@ -511,23 +510,25 @@ private fun EncodeTabContent(
     // 2. Cover Image Picker & Capacity
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "2. Target Cover Image",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
+            StepHeader(
+                icon = Icons.Filled.Image,
+                accent = StepAccents.Coral,
+                title = "Cover photo",
+                subtitle = "The photo that will carry it"
             )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = onPickCoverFromGallery,
                     enabled = !uiState.isProcessing,
                     modifier = Modifier.weight(1f)
@@ -536,7 +537,7 @@ private fun EncodeTabContent(
                     Spacer(Modifier.width(6.dp))
                     Text("Gallery / Albums", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = onPickCoverFromFiles,
                     enabled = !uiState.isProcessing,
                     modifier = Modifier.weight(1f)
@@ -581,7 +582,7 @@ private fun EncodeTabContent(
 
     // 3. Personal Key
     PasswordKeyField(
-        label = "Personal Key",
+        label = "Personal key",
         value = uiState.encodeKey,
         isVisible = uiState.isEncodeKeyVisible,
         enabled = !uiState.isProcessing,
@@ -595,7 +596,7 @@ private fun EncodeTabContent(
         enabled = uiState.canEncode,
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(56.dp)
     ) {
         if (uiState.isProcessing) {
             CircularProgressIndicator(
@@ -659,23 +660,25 @@ private fun DecodeTabContent(
     val clipboardManager = LocalClipboardManager.current
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = "1. Stego PNG",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
+            StepHeader(
+                icon = Icons.Filled.Image,
+                accent = StepAccents.Coral,
+                title = "Hidden-data photo",
+                subtitle = "The PNG you received"
             )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = onPickStegoFromGallery,
                     enabled = !uiState.isProcessing,
                     modifier = Modifier.weight(1f)
@@ -684,7 +687,7 @@ private fun DecodeTabContent(
                     Spacer(Modifier.width(6.dp))
                     Text("Gallery / Albums", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = onPickStegoFromFiles,
                     enabled = !uiState.isProcessing,
                     modifier = Modifier.weight(1f)
@@ -716,7 +719,7 @@ private fun DecodeTabContent(
     }
 
     PasswordKeyField(
-        label = "Personal Key",
+        label = "Personal key",
         value = uiState.decodeKey,
         isVisible = uiState.isDecodeKeyVisible,
         enabled = !uiState.isProcessing,
@@ -729,7 +732,7 @@ private fun DecodeTabContent(
         enabled = uiState.canDecode,
         modifier = Modifier
             .fillMaxWidth()
-            .height(52.dp)
+            .height(56.dp)
     ) {
         if (uiState.isProcessing) {
             CircularProgressIndicator(
@@ -749,16 +752,18 @@ private fun DecodeTabContent(
     uiState.decodedPreview?.let { preview ->
         Card(
             modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(
-                    text = "Extracted File Preview",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold
+                StepHeader(
+                    icon = Icons.Filled.Inventory2,
+                    accent = StepAccents.Teal,
+                    title = "What was hidden",
+                    subtitle = "Open it or save it"
                 )
                 Text(
                     text = "${preview.file.filename} · ${formatBytes(preview.file.data.size.toLong())}",
@@ -798,7 +803,7 @@ private fun DecodeTabContent(
                             modifier = Modifier.padding(12.dp)
                         )
                     }
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = {
                             val fullText = String(preview.file.data, Charsets.UTF_8)
                             clipboardManager.setText(AnnotatedString(fullText))
@@ -819,7 +824,7 @@ private fun DecodeTabContent(
                     )
                 }
 
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = onOpenDecodedExternally,
                     enabled = !uiState.isProcessing,
                     modifier = Modifier.fillMaxWidth()
@@ -834,7 +839,7 @@ private fun DecodeTabContent(
                     enabled = !uiState.isProcessing,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(52.dp)
                 ) {
                     Icon(Icons.Filled.Save, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
@@ -854,24 +859,42 @@ private fun PasswordKeyField(
     onValueChange: (String) -> Unit,
     onToggleVisibility: () -> Unit
 ) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(label) },
-        singleLine = true,
-        enabled = enabled,
-        visualTransformation = if (isVisible) VisualTransformation.None else PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        trailingIcon = {
-            IconButton(onClick = onToggleVisibility) {
-                Icon(
-                    imageVector = if (isVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                    contentDescription = if (isVisible) "Hide personal key" else "Show personal key"
-                )
-            }
-        },
-        modifier = Modifier.fillMaxWidth()
-    )
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            StepHeader(
+                icon = Icons.Filled.Key,
+                accent = StepAccents.Green,
+                title = "Secret key",
+                subtitle = "Needed again to unlock it"
+            )
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                label = { Text(label) },
+                shape = RoundedCornerShape(14.dp),
+                singleLine = true,
+                enabled = enabled,
+                visualTransformation = if (isVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                trailingIcon = {
+                    IconButton(onClick = onToggleVisibility) {
+                        Icon(
+                            imageVector = if (isVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = if (isVisible) "Hide personal key" else "Show personal key"
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+    }
 }
 
 @Composable
@@ -916,8 +939,8 @@ private fun StatusBanner(message: String, isError: Boolean) {
 private fun PrivacyBanner() {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF0F4C5C))
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF3C3489))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -927,14 +950,14 @@ private fun PrivacyBanner() {
             Box(
                 modifier = Modifier
                     .size(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xFF34D399).copy(alpha = 0.18f)),
+                    .clip(CircleShape)
+                    .background(Color(0xFFFFFFFF).copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Filled.VerifiedUser,
                     contentDescription = null,
-                    tint = Color(0xFF6EE7B7),
+                    tint = Color(0xFFCECBF6),
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -943,7 +966,7 @@ private fun PrivacyBanner() {
                     withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
                         append("Everything runs privately on your device—")
                     }
-                    withStyle(SpanStyle(color = Color(0xFFA7F3D0), fontWeight = FontWeight.SemiBold)) {
+                    withStyle(SpanStyle(color = Color(0xFFCECBF6), fontWeight = FontWeight.SemiBold)) {
                         append("nothing is ever uploaded.")
                     }
                 },
@@ -957,7 +980,7 @@ private fun PrivacyBanner() {
 private fun SharingTipCard() {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, Color(0xFFFCD34D)),
         colors = CardDefaults.cardColors(containerColor = Color(0xFFFFFBEB))
     ) {
@@ -969,7 +992,7 @@ private fun SharingTipCard() {
             Box(
                 modifier = Modifier
                     .size(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(CircleShape)
                     .background(Color(0xFFFEF3C7)),
                 contentAlignment = Alignment.Center
             ) {
@@ -982,7 +1005,7 @@ private fun SharingTipCard() {
             }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Important Sharing Tip",
+                    text = "Sharing tip",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = Color(0xFF451A03)
@@ -1017,9 +1040,8 @@ private fun ShareEncodedCard(
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        border = BorderStroke(1.dp, Color(0xFF99F6E4)),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFF0FDFA))
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -1032,21 +1054,21 @@ private fun ShareEncodedCard(
                 Icon(
                     imageVector = Icons.Filled.Share,
                     contentDescription = null,
-                    tint = Color(0xFF0F4C5C),
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = "Share Hidden Image",
+                    text = "Share your photo",
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF0F4C5C)
+                    color = MaterialTheme.colorScheme.onPrimaryContainer
                 )
             }
 
             Text(
                 text = "Ready: $filename. Sends as a file/document so WhatsApp and other apps won't shrink your photo.",
                 style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF134E4A),
+                color = MaterialTheme.colorScheme.onPrimaryContainer,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
@@ -1056,7 +1078,7 @@ private fun ShareEncodedCard(
                 enabled = enabled,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
+                    .height(52.dp)
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Send,
@@ -1071,7 +1093,7 @@ private fun ShareEncodedCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = onShareOtherApps,
                     enabled = enabled,
                     modifier = Modifier.fillMaxWidth()
@@ -1086,6 +1108,110 @@ private fun ShareEncodedCard(
                 }
             }
 
+        }
+    }
+}
+
+@Composable
+private fun AppHeader(isEncode: Boolean) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Lock,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "StegoVault",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = if (isEncode) "Hide something today" else "Reveal what's hidden",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+        Text(
+            text = if (isEncode) "Lock a file or message inside a photo." else "Open a StegoVault photo with its key.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@Composable
+private fun PillTab(
+    label: String,
+    icon: ImageVector,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val content: @Composable RowScope.() -> Unit = {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(label, fontWeight = FontWeight.SemiBold)
+    }
+    if (selected) {
+        Button(onClick = onClick, modifier = modifier.height(48.dp), content = content)
+    } else {
+        FilledTonalButton(onClick = onClick, modifier = modifier.height(48.dp), content = content)
+    }
+}
+
+@Composable
+private fun StepHeader(
+    icon: ImageVector,
+    accent: Color,
+    title: String,
+    subtitle: String
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.14f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Column {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary
+            )
         }
     }
 }
