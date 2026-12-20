@@ -11,6 +11,8 @@ mkdir -p "$OUT"
 adb wait-for-device
 until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; do sleep 2; done
 sleep 25   # let the launcher and system apps settle (avoids "isn't responding" popups)
+# Don't show "X isn't responding" / crash popups at all on this test emulator.
+adb shell settings put global hide_error_dialogs 1 || true
 # Clean status bar for store screenshots (demo mode: full battery, fixed clock, no notifications).
 adb shell settings put global sysui_demo_allowed 1
 adb shell am broadcast -a com.android.systemui.demo -e command enter >/dev/null
@@ -39,7 +41,7 @@ dismiss_anr() {
     wxy=$(python3 - <<'EOF2'
 import re, xml.etree.ElementTree as ET
 for n in ET.parse('/tmp/ui.xml').iter('node'):
-    if n.get('text') == 'Wait':
+    if n.get('text') == 'Close app':
         x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds')))
         print((x1 + x2) // 2, (y1 + y2) // 2)
         break
