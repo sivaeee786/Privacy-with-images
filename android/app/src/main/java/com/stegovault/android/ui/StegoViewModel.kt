@@ -420,7 +420,7 @@ class StegoViewModel : ViewModel() {
                     }
 
                     val targetFile = sourceFile
-                    val targetMime = "application/octet-stream"
+                    val targetMime = com.stegovault.android.StegoShareProvider.STEGO_SHARE_MIME
 
                     val contentUri = FileProvider.getUriForFile(
                         context,

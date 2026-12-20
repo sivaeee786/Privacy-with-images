@@ -326,7 +326,8 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                             pickStegoPngLauncher.launch(
                                 arrayOf(
                                     "image/png",
-                                    "application/octet-stream"
+                                    "application/octet-stream",
+                                    com.stegovault.android.StegoShareProvider.STEGO_SHARE_MIME
                                 )
                             )
                         },
