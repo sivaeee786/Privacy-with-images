@@ -9,6 +9,8 @@ OUT="screenshots"
 mkdir -p "$OUT"
 
 adb wait-for-device
+until [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = "1" ]; do sleep 2; done
+sleep 25   # let the launcher and system apps settle (avoids "isn't responding" popups)
 # Clean status bar for store screenshots (demo mode: full battery, fixed clock, no notifications).
 adb shell settings put global sysui_demo_allowed 1
 adb shell am broadcast -a com.android.systemui.demo -e command enter >/dev/null
@@ -22,12 +24,33 @@ adb shell am start -W -n "$PKG/.MainActivity"
 sleep 6
 
 shot() {
+  dismiss_anr
   adb exec-out screencap -p > "$OUT/$1.png"
   echo "captured $OUT/$1.png"
 }
 
 # Tap the first on-screen element whose text (or content description) equals $1.
+# Dismiss a system "X isn't responding" popup if one is covering the screen.
+dismiss_anr() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null
+  adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null
+  if grep -q "isn&apos;t responding\|isn't responding" /tmp/ui.xml; then
+    local wxy
+    wxy=$(python3 - <<'EOF2'
+import re, xml.etree.ElementTree as ET
+for n in ET.parse('/tmp/ui.xml').iter('node'):
+    if n.get('text') == 'Wait':
+        x1, y1, x2, y2 = map(int, re.findall(r'\d+', n.get('bounds')))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+EOF2
+)
+    [ -n "$wxy" ] && adb shell input tap $wxy && echo "dismissed a not-responding popup" && sleep 2
+  fi
+}
+
 tap_text() {
+  dismiss_anr
   adb shell uiautomator dump /sdcard/ui.xml >/dev/null
   adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null
   local xy
