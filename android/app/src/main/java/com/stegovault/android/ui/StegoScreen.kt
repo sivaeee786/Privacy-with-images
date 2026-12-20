@@ -30,7 +30,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenInNew
@@ -169,7 +168,7 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                             ?: "Your hidden image has been saved."
                     )
                     Text(
-                        text = "When sharing on WhatsApp, always send it as a file/document (or Safe ZIP) so it isn't shrunk.",
+                        text = "When sharing on WhatsApp, use Share to WhatsApp (as File) so it isn't shrunk.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -182,8 +181,7 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                             viewModel.dismissEncodeDoneDialog()
                             viewModel.shareEncodedAsFile(
                                 context = context,
-                                preferWhatsApp = true,
-                                wrapInZip = false
+                                preferWhatsApp = true
                             )
                         }
                     ) {
@@ -309,22 +307,13 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                         onShareWhatsAppFile = {
                             viewModel.shareEncodedAsFile(
                                 context = context,
-                                preferWhatsApp = true,
-                                wrapInZip = false
-                            )
-                        },
-                        onShareWhatsAppZip = {
-                            viewModel.shareEncodedAsFile(
-                                context = context,
-                                preferWhatsApp = true,
-                                wrapInZip = true
+                                preferWhatsApp = true
                             )
                         },
                         onShareOtherApps = {
                             viewModel.shareEncodedAsFile(
                                 context = context,
-                                preferWhatsApp = false,
-                                wrapInZip = false
+                                preferWhatsApp = false
                             )
                         }
                     )
@@ -340,8 +329,6 @@ fun StegoScreen(viewModel: StegoViewModel = viewModel()) {
                             pickStegoPngLauncher.launch(
                                 arrayOf(
                                     "image/png",
-                                    "application/zip",
-                                    "application/x-zip-compressed",
                                     "application/octet-stream"
                                 )
                             )
@@ -375,7 +362,6 @@ private fun EncodeTabContent(
     onToggleKeyVisibility: () -> Unit,
     onEncodeAndSave: () -> Unit,
     onShareWhatsAppFile: () -> Unit,
-    onShareWhatsAppZip: () -> Unit,
     onShareOtherApps: () -> Unit
 ) {
     // 1. Secret Input Picker (File or Message)
@@ -646,12 +632,11 @@ private fun EncodeTabContent(
             filename = shareName,
             enabled = !uiState.isProcessing,
             onShareWhatsAppFile = onShareWhatsAppFile,
-            onShareWhatsAppZip = onShareWhatsAppZip,
             onShareOtherApps = onShareOtherApps
         )
     } else {
         Text(
-            text = "After saving, the saved message and Share to WhatsApp (as File) / Safe ZIP buttons will appear right below.",
+            text = "After saving, the saved message and Share to WhatsApp (as File) button will appear right below.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -681,7 +666,7 @@ private fun DecodeTabContent(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "1. Stego PNG or Safe ZIP",
+                text = "1. Stego PNG",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
@@ -706,7 +691,7 @@ private fun DecodeTabContent(
                 ) {
                     Icon(Icons.Filled.FolderOpen, contentDescription = null)
                     Spacer(Modifier.width(6.dp))
-                    Text("PNG / ZIP", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("PNG File", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
 
@@ -1028,7 +1013,6 @@ private fun ShareEncodedCard(
     filename: String,
     enabled: Boolean,
     onShareWhatsAppFile: () -> Unit,
-    onShareWhatsAppZip: () -> Unit,
     onShareOtherApps: () -> Unit
 ) {
     Card(
@@ -1088,23 +1072,9 @@ private fun ShareEncodedCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
-                    onClick = onShareWhatsAppZip,
-                    enabled = enabled,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.FolderZip,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text("Safe ZIP", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-
-                OutlinedButton(
                     onClick = onShareOtherApps,
                     enabled = enabled,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Share,
@@ -1116,11 +1086,6 @@ private fun ShareEncodedCard(
                 }
             }
 
-            Text(
-                text = "If WhatsApp still previews it as a photo, use Safe ZIP to guarantee it sends as a document.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color(0xFF0F766E)
-            )
         }
     }
 }

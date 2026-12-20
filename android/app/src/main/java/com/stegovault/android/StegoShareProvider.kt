@@ -14,11 +14,7 @@ import androidx.core.content.FileProvider
 class StegoShareProvider : FileProvider() {
     override fun getType(uri: Uri): String? {
         if (uri.pathSegments.firstOrNull() == ENCODED_SHARE_ROOT) {
-            return if (uri.lastPathSegment?.endsWith(".zip", ignoreCase = true) == true) {
-                "application/zip"
-            } else {
-                "application/octet-stream"
-            }
+            return "application/octet-stream"
         }
         return super.getType(uri)
     }

@@ -25,9 +25,6 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.util.Locale
-import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
-import java.util.zip.ZipOutputStream
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -263,116 +260,25 @@ class StegoViewModel : ViewModel() {
                 )
             }
             try {
-                val (imageInfo, wasZip) = withContext(Dispatchers.Default) {
-                    val resolver = context.contentResolver
-                    val displayName = queryDisplayName(resolver, uri)
-                    val mimeType = resolver.getType(uri)
-                    val looksLikeZip = mimeType == "application/zip" ||
-                        mimeType == "application/x-zip-compressed" ||
-                        displayName.endsWith(".zip", ignoreCase = true) ||
-                        hasZipMagicHeader(resolver, uri)
-
-                    if (looksLikeZip) {
-                        val extractedFile = extractFirstPngFromZipToCache(context, resolver, uri)
-                        val info = loadImageInfo(resolver, Uri.fromFile(extractedFile))
-                            .copy(name = extractedFile.name)
-                        info to true
-                    } else {
-                        loadImageInfo(resolver, uri) to false
-                    }
+                val imageInfo = withContext(Dispatchers.Default) {
+                    loadImageInfo(context.contentResolver, uri)
                 }
                 _uiState.update {
                     it.copy(
                         stegoImage = imageInfo,
                         isProcessing = false,
-                        statusMessage = if (wasZip) "Extracted ${imageInfo.name} from ZIP." else null
+                        statusMessage = null
                     )
                 }
             } catch (e: Exception) {
                 _uiState.update {
                     it.copy(
                         isProcessing = false,
-                        errorMessage = e.message ?: "Unable to load the selected PNG or ZIP file."
+                        errorMessage = e.message ?: "Unable to load the selected PNG file."
                     )
                 }
             }
         }
-    }
-
-    private fun hasZipMagicHeader(resolver: ContentResolver, uri: Uri): Boolean {
-        return try {
-            val header = ByteArray(4)
-            val read = resolver.openInputStream(uri)?.use { it.read(header) } ?: 0
-            read == 4 &&
-                header[0] == 0x50.toByte() &&
-                header[1] == 0x4B.toByte() &&
-                header[2] == 0x03.toByte() &&
-                header[3] == 0x04.toByte()
-        } catch (_: Exception) {
-            false
-        }
-    }
-
-    private fun extractFirstPngFromZipToCache(
-        context: Context,
-        resolver: ContentResolver,
-        zipUri: Uri
-    ): File {
-        val inputDir = File(context.cacheDir, "stego_zip_input").apply {
-            if (exists()) {
-                listFiles()?.forEach { it.delete() }
-            } else {
-                mkdirs()
-            }
-        }
-        val maxPngBytes = 150L * 1024L * 1024L
-
-        resolver.openInputStream(zipUri)?.use { rawIn ->
-            ZipInputStream(rawIn).use { zipIn ->
-                while (true) {
-                    val entry = zipIn.nextEntry ?: break
-                    val entryName = entry.name
-                    val isCandidatePng = !entry.isDirectory &&
-                        !entryName.startsWith("__MACOSX/") &&
-                        entryName.endsWith(".png", ignoreCase = true)
-
-                    if (!isCandidatePng) {
-                        zipIn.closeEntry()
-                        continue
-                    }
-
-                    val safeName = sanitizeShareFilename(entryName, "stego_image.png")
-                    val outFile = File(inputDir, safeName)
-                    var totalBytes = 0L
-                    try {
-                        FileOutputStream(outFile).use { out ->
-                            val buffer = ByteArray(8192)
-                            while (true) {
-                                val read = zipIn.read(buffer)
-                                if (read <= 0) break
-                                totalBytes += read
-                                if (totalBytes > maxPngBytes) {
-                                    throw StegoEncodingException("The PNG inside this ZIP file is too large.")
-                                }
-                                out.write(buffer, 0, read)
-                            }
-                        }
-                        zipIn.closeEntry()
-                    } catch (e: Exception) {
-                        outFile.delete()
-                        throw e
-                    }
-
-                    if (!hasPngMagicHeader(outFile)) {
-                        outFile.delete()
-                        throw StegoEncodingException("The file inside this ZIP is not a valid PNG image.")
-                    }
-                    return outFile
-                }
-            }
-        } ?: throw StegoEncodingException("Could not open the selected ZIP file.")
-
-        throw StegoEncodingException("No PNG image was found inside this ZIP file.")
     }
 
     private fun hasPngMagicHeader(file: File): Boolean {
@@ -498,8 +404,7 @@ class StegoViewModel : ViewModel() {
 
     fun shareEncodedAsFile(
         context: Context,
-        preferWhatsApp: Boolean,
-        wrapInZip: Boolean
+        preferWhatsApp: Boolean
     ) {
         val state = _uiState.value
         val sourcePath = state.lastEncodedShareFilePath ?: return
@@ -514,26 +419,8 @@ class StegoViewModel : ViewModel() {
                         throw StegoEncodingException("Encoded file is no longer cached. Please save it again to share.")
                     }
 
-                    val targetFile: File
-                    val targetMime: String
-                    if (wrapInZip) {
-                        val shareDir = sourceFile.parentFile ?: File(context.cacheDir, "encoded_share").apply { mkdirs() }
-                        val zipBase = sourceName.substringBeforeLast('.').ifBlank { "stego_image" }
-                        val zipFile = File(shareDir, "$zipBase.zip")
-                        if (zipFile.exists()) zipFile.delete()
-                        ZipOutputStream(FileOutputStream(zipFile)).use { zipOut ->
-                            zipOut.putNextEntry(ZipEntry(sourceName))
-                            sourceFile.inputStream().use { input ->
-                                input.copyTo(zipOut)
-                            }
-                            zipOut.closeEntry()
-                        }
-                        targetFile = zipFile
-                        targetMime = "application/zip"
-                    } else {
-                        targetFile = sourceFile
-                        targetMime = "application/octet-stream"
-                    }
+                    val targetFile = sourceFile
+                    val targetMime = "application/octet-stream"
 
                     val contentUri = FileProvider.getUriForFile(
                         context,

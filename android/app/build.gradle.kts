@@ -16,7 +16,7 @@ android {
         targetSdk = 36
         // Every Play upload needs a higher versionCode: CI passes the run number.
         versionCode = System.getenv("STEGOVAULT_VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = "1.1.1"
+        versionName = "1.1.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

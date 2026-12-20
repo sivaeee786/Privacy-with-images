@@ -25,7 +25,7 @@ FEATURES
 • No accounts, no ads, no tracking, no data collection
 
 IMPORTANT
-Share the PNG as a file (for example as a document or inside a zip). Many messaging and social apps re-compress photos, which destroys the hidden data.
+Share the PNG as a file (in WhatsApp it is sent as a document). Many messaging and social apps re-compress photos, which destroys the hidden data.
 If you forget the password, the file cannot be recovered.
 
 ## Category
