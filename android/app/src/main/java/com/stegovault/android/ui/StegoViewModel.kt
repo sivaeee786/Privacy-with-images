@@ -249,6 +249,36 @@ class StegoViewModel : ViewModel() {
         }
     }
 
+    /**
+     * Opens a stego PNG handed over by another app (for example tapped in WhatsApp) in Decode.
+     * It is copied into the app's cache first, because the other app's read permission ends
+     * when that hand-over is done, while decoding reads the file again later.
+     */
+    fun openIncomingStegoFile(context: Context, uri: Uri) {
+        _uiState.update { it.copy(selectedTab = 1, errorMessage = null, statusMessage = null) }
+        viewModelScope.launch {
+            val localUri = try {
+                withContext(Dispatchers.IO) {
+                    val resolver = context.contentResolver
+                    val name = sanitizeShareFilename(queryDisplayName(resolver, uri), "received_stego.png")
+                    val dir = File(context.cacheDir, "incoming").apply {
+                        deleteRecursively()
+                        mkdirs()
+                    }
+                    val target = File(dir, name)
+                    resolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(target).use { input.copyTo(it) }
+                    } ?: throw StegoEncodingException("Could not read the received file.")
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", target)
+                }
+            } catch (e: Exception) {
+                _uiState.update { it.copy(errorMessage = e.message ?: "Could not open the received file.") }
+                return@launch
+            }
+            onStegoImageSelected(context, localUri)
+        }
+    }
+
     fun onStegoImageSelected(context: Context, uri: Uri) {
         viewModelScope.launch {
             _uiState.update {
